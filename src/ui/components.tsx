@@ -177,6 +177,7 @@ export function Section({
 
 export function Row({
   title,
+  titleNode,
   subtitle,
   value,
   valueColor,
@@ -191,6 +192,8 @@ export function Row({
   testID,
 }: {
   title: string;
+  /** Replaces the title text (e.g. an app's name rendered natively). `title` stays the spoken label. */
+  titleNode?: React.ReactNode;
   subtitle?: string;
   value?: string;
   valueColor?: ColorValue;
@@ -210,9 +213,11 @@ export function Row({
     <View style={[s.row, inset && { paddingHorizontal: space.l }, disabled && { opacity: 0.35 }]}>
       {leading}
       <View style={{ flex: 1, gap: 2 }}>
-        <T variant="body" color={titleColor} numberOfLines={2}>
-          {title}
-        </T>
+        {titleNode ?? (
+          <T variant="body" color={titleColor} numberOfLines={2}>
+            {title}
+          </T>
+        )}
         {subtitle ? (
           <T variant="footnote" color={color.secondaryLabel}>
             {subtitle}
@@ -299,10 +304,22 @@ export function Button({
 }
 
 /** Small header-row action ("編集", settings gear), 44pt hit area. */
-export function HeaderAction({ label, icon, onPress, testID }: { label: string; icon?: SFSymbol; onPress: () => void; testID?: string }) {
+export function HeaderAction({ label, icon, onPress, testID, side = "right" }: { label: string; icon?: SFSymbol; onPress: () => void; testID?: string; side?: "left" | "right" }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} hitSlop={10} onPress={onPress} style={({ pressed }) => [s.headerAction, pressed && { opacity: 0.5 }]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} hitSlop={10} onPress={onPress} style={({ pressed }) => [s.headerAction, side === "left" && { alignItems: "flex-start" }, pressed && { opacity: 0.5 }]}>
       {icon ? <Icon name={icon} size={20} tint={color.accent} weight="medium" /> : <T variant="body" color={color.accent}>{label}</T>}
+    </Pressable>
+  );
+}
+
+/**
+ * Icon button for the native navigation header (iOS 26 wraps header items in a glass capsule sized
+ * to the content), so it is an exact 36pt square with the icon centered: the capsule stays a circle.
+ */
+export function HeaderIconButton({ label, icon, onPress, testID }: { label: string; icon: SFSymbol; onPress: () => void; testID?: string }) {
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.headerIconButton, pressed && { opacity: 0.5 }]}>
+      <Icon name={icon} size={18} tint={color.accent} weight="semibold" />
     </Pressable>
   );
 }
@@ -393,6 +410,7 @@ const s = StyleSheet.create({
   row: { minHeight: HIT + 6, paddingVertical: space.m - 2, flexDirection: "row", alignItems: "center", gap: space.m },
   button: { minHeight: 50, borderRadius: radius.control, borderCurve: "continuous", paddingHorizontal: space.xl, alignItems: "center", justifyContent: "center" },
   textButton: { minHeight: HIT, alignItems: "center", justifyContent: "center", paddingHorizontal: space.s },
+  headerIconButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   headerAction: { minWidth: HIT, height: HIT, alignItems: "flex-end", justifyContent: "center" },
   notice: { flexDirection: "row", alignItems: "center", gap: space.s, paddingVertical: space.s },
   rulerTrack: { height: 10, borderRadius: 5, backgroundColor: color.accentSoft, overflow: "hidden" },

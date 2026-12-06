@@ -156,10 +156,17 @@ public final class ScreenTimeModule: Module {
   }
 
   static func summary(_ s: FamilyActivitySelection) -> [String: Any] {
+    // Display names are best effort: iOS may return nil for localizedDisplayName in the host app
+    // (README §4-6). The UI falls back to a numbered default name when this list is empty.
+    var names: [String] = []
+    names += s.applications.compactMap { $0.localizedDisplayName }.sorted()
+    names += s.categories.compactMap { $0.localizedDisplayName }.sorted()
+    names += s.webDomains.compactMap { $0.domain }.sorted()
     return [
       "applicationCount": s.applicationTokens.count,
       "categoryCount": s.categoryTokens.count,
       "webDomainCount": s.webDomainTokens.count,
+      "names": Array(names.prefix(10)),
     ]
   }
 }

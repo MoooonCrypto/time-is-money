@@ -93,7 +93,7 @@ export function createMockApi(): ScreenTimeApi {
     syncMonitoring: async () => emptySync,
     pickApps: async (_initial, base) => {
       const id = `mock-sel-${++n}`;
-      const summary = { applicationCount: 2, categoryCount: 0, webDomainCount: 0 };
+      const summary = { applicationCount: 2, categoryCount: 0, webDomainCount: 0, names: ["サンプルアプリA", "サンプルアプリB"] };
       selections.set(id, summary);
       const relation: SelectionRelation | null = base ? "other" : null;
       return { ...summary, selectionId: id, relation };

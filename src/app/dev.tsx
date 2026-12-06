@@ -15,7 +15,7 @@ export default function DevScreen() {
   const log = screenTime.getDiagnosticsLog().slice(-40).reverse();
   return (
     <Screen grouped>
-      <Section inset footer="全体のお知らせの区切りを時間から分に置き換えます（2分、4分…）。アプリの上限は編集画面で1〜3分を選べます。Releaseビルドでは無視されます。">
+      <Section inset footer="お知らせの区切りを時間から分に置き換えます（2分、4分…）。アプリの上限は編集画面で1〜3分を選べます。Releaseビルドでは無視されます。">
         <Row
           inset
           title="短い区切りで試す"

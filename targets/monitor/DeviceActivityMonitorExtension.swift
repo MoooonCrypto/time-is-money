@@ -16,6 +16,9 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
   override func intervalDidStart(for activity: DeviceActivityName) {
     super.intervalDidStart(for: activity)
     store.log("monitor", "intervalDidStart \(activity.rawValue)")
+    if activity.rawValue == TIMConstants.eveningActivityName {
+      handleEveningSummary(now: Date())
+    }
     TIMScheduler.sync(source: "intervalDidStart")
   }
 
@@ -65,12 +68,62 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       return
     }
     store.saveNotified(marked.map)
+    // Every hour is recorded (for the evening summary); only even hours notify.
+    guard TIMConstants.usageThresholdHours.contains(hours) else { return }
+    // iOS can deliver several thresholds in a burst (after the phone was idle, or when monitoring is
+    // re-registered). A lower hour that arrives after a higher one is stale: do not announce it.
+    if TIMCore.highestReachedHour(marked.map, dayKey: dayKey) > hours {
+      store.log("usage", "skipped stale h\(hours) (higher already reached)")
+      return
+    }
     #if DEBUG
       let devPrefix = config.debugShortThresholds == true ? "[DEV 短縮: 実際は\(hours)分] " : ""
     #else
       let devPrefix = ""
     #endif
     postNotification(hours: hours, rate: config.hourlyRateYen, dayKey: dayKey, prefix: devPrefix)
+  }
+
+  /// 21:00: tell the usage so far today (lower bound: the highest whole hour reached). Once per day:
+  /// registering the schedule while it is running also calls intervalDidStart.
+  private func handleEveningSummary(now: Date) {
+    let cal = TIMCore.calendar()
+    guard cal.component(.hour, from: now) >= TIMConstants.eveningStartHour else { return }
+    let dayKey = TIMCore.dayKey(now, calendar: cal)
+    let marked = TIMCore.markNotified(store.loadNotified(), dayKey: dayKey, hours: TIMConstants.eveningMarker)
+    guard marked.isNew else { return }
+    store.saveNotified(marked.map)
+    let hours = TIMCore.highestReachedHour(marked.map, dayKey: dayKey)
+    let body = TIMCore.eveningNotificationBody(rate: store.loadConfig().hourlyRateYen, hours: hours)
+    post(title: "Time Is Money", body: body,
+         identifier: "\(TIMConstants.usageNotificationPrefix)\(dayKey).evening", type: "evening")
+  }
+
+  private func post(title: String, body: String, identifier: String, type: String) {
+    let center = UNUserNotificationCenter.current()
+    let done = DispatchSemaphore(value: 0)
+    center.getNotificationSettings { settings in
+      guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        || settings.authorizationStatus == .ephemeral
+      else {
+        done.signal()
+        return
+      }
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = body
+      content.sound = .default
+      content.threadIdentifier = "tim.usage"
+      content.userInfo = [
+        "url": TIMConstants.statsDeepLink,
+        "body": ["url": TIMConstants.statsDeepLink, "type": type],
+      ]
+      center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
+        self.store.log("usage", "posted \(type) error=\(String(describing: error))")
+        done.signal()
+      }
+    }
+    _ = done.wait(timeout: .now() + 5)
   }
 
   private func postNotification(hours: Int, rate: Int?, dayKey: String, prefix: String) {
@@ -94,12 +147,19 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         "url": TIMConstants.statsDeepLink,
         "body": ["url": TIMConstants.statsDeepLink, "type": "usageThreshold", "hours": hours],
       ]
-      let request = UNNotificationRequest(
-        identifier: TIMCore.usageNotificationIdentifier(dayKey: dayKey, hours: hours),
-        content: content, trigger: nil)
-      center.add(request) { error in
-        self.store.log("usage", "notified h\(hours) error=\(String(describing: error))")
-        done.signal()
+      // One notification slot per day: a burst of thresholds replaces the previous one instead of
+      // stacking 2h / 4h / 6h; and only the first of a burst (nothing delivered in the last 2 minutes)
+      // makes a sound.
+      let identifier = "\(TIMConstants.usageNotificationPrefix)\(dayKey).latest"
+      center.getDeliveredNotifications { delivered in
+        let recent = delivered.contains {
+          $0.request.identifier == identifier && Date().timeIntervalSince($0.date) < 120
+        }
+        if recent { content.sound = nil }
+        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
+          self.store.log("usage", "notified h\(hours) silent=\(recent) error=\(String(describing: error))")
+          done.signal()
+        }
       }
     }
     _ = done.wait(timeout: .now() + 5)

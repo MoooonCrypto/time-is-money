@@ -37,9 +37,9 @@ export default function RootLayout() {
       <AppStoreProvider>
         <StatusBar style="auto" />
         <Stack screenOptions={plain}>
-          <Stack.Screen name="index" options={{ headerShown: false, title: "今日" }} />
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, animation: "fade" }} />
-          <Stack.Screen name="limits" options={{ title: "制限" }} />
           <Stack.Screen name="settings" options={{ ...grouped, title: "設定" }} />
           <Stack.Screen name="permissions" options={{ ...grouped, title: "アクセス許可" }} />
           <Stack.Screen name="dev" options={{ ...grouped, title: "開発用" }} />

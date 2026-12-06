@@ -36,6 +36,7 @@ struct UsageReportView: View {
     }
     .scrollIndicators(.hidden)
     .background(Color(.systemBackground))
+    .onAppear { TIMReportSignal.post(summary.kind.signalName) }
   }
 
   // MARK: Meter
@@ -43,13 +44,11 @@ struct UsageReportView: View {
   private var meter: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
+        Text("スマホにより失った時間 ＝ お金")
+          .font(.caption)
+          .foregroundStyle(.secondary)
         if summary.hasData, let yen = summary.yen(summary.totalSeconds) {
-          Text("¥\(TIMCore.formatYen(yen))")
-            .font(.system(size: 56, weight: .bold, design: .rounded))
-            .monospacedDigit()
-            .minimumScaleFactor(0.5)
-            .lineLimit(1)
-            .accessibilityLabel("\(TIMCore.formatYen(yen))円")
+          CountUpLossText(yen: yen)
         } else {
           Text("¥ --")
             .font(.system(size: 56, weight: .bold, design: .rounded))
@@ -63,7 +62,6 @@ struct UsageReportView: View {
       }
       if summary.kind == .today {
         ruler(hours: summary.hasData ? summary.totalSeconds / 3600 : nil)
-        if let next = nextThresholdText { Text(next).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
       }
     }
   }
@@ -77,14 +75,6 @@ struct UsageReportView: View {
     }
     let time = summary.hasData ? formatSeconds(summary.totalSeconds) : "0分"
     return summary.hasData ? "\(scope) \(time)" : "\(scope)のデータなし"
-  }
-
-  /// "次の区切り 4時間まで あと1時間06分" (the next yen notification point).
-  private var nextThresholdText: String? {
-    guard summary.hasData else { return nil }
-    let minutes = Int(summary.totalSeconds / 60)
-    guard let next = TIMConstants.usageThresholdHours.first(where: { $0 * 60 > minutes }) else { return nil }
-    return "次の区切り \(next)時間まで あと\(TIMCore.formatDuration(minutes: next * 60 - minutes))"
   }
 
   private func ruler(hours: Double?) -> some View {
@@ -147,14 +137,15 @@ struct UsageReportView: View {
   private func dayCaption(_ day: DayUsage) -> String {
     if day.isFuture { return "" }
     guard let s = day.seconds else { return "なし" }
-    if let yen = summary.yen(s) { return "¥\(TIMCore.formatYen(yen))" }
+    if let yen = summary.yen(s) { return lossText(yen) }
     return formatSeconds(s)
   }
 
   // MARK: Apps
 
   private var apps: some View {
-    let maxSeconds = summary.apps.map(\.seconds).max() ?? 1
+    // Bar = this app's share of the whole phone's screen time for the period.
+    let totalSeconds = max(summary.totalSeconds, 1)
     return VStack(alignment: .leading, spacing: 0) {
       Text("アプリ").font(.headline).padding(.bottom, 8)
       if summary.apps.isEmpty {
@@ -174,13 +165,16 @@ struct UsageReportView: View {
             .font(.body)
             .lineLimit(1)
             GeometryReader { geo in
-              Capsule().fill(timAccent.opacity(0.8)).frame(width: max(3, geo.size.width * app.seconds / maxSeconds), height: 3)
+              ZStack(alignment: .leading) {
+                Capsule().fill(timAccent.opacity(0.14))
+                Capsule().fill(timAccent.opacity(0.8)).frame(width: max(3, geo.size.width * min(1, app.seconds / totalSeconds)))
+              }.frame(height: 3)
             }
             .frame(height: 3)
           }
           VStack(alignment: .trailing, spacing: 2) {
-            if let yen = summary.yen(app.seconds) { Text("¥\(TIMCore.formatYen(yen))").font(.body.weight(.semibold)) }
-            Text(formatSeconds(app.seconds)).font(.footnote).foregroundStyle(.secondary)
+            if let yen = summary.yen(app.seconds) { Text(lossText(yen)).font(.body.weight(.semibold)) }
+            Text("\(formatSeconds(app.seconds))・\(Int((min(1, app.seconds / totalSeconds) * 100).rounded()))%").font(.footnote).foregroundStyle(.secondary)
           }
           .monospacedDigit()
         }
@@ -192,6 +186,8 @@ struct UsageReportView: View {
 
   private var footnote: some View {
     VStack(alignment: .leading, spacing: 4) {
+      Text("スマホ全体の利用時間です（制限していないアプリも含みます）。")
+      Text("アプリ名の下のバーは、この期間の全体の利用時間に占めるそのアプリの割合です。")
       if let rate = summary.rateYen, rate > 0 {
         Text("1時間 \(TIMCore.formatYen(rate))円で換算。過去の分も今の値で計算します。")
       } else {
@@ -226,4 +222,65 @@ struct UsageReportView: View {
 
   private func isToday(_ d: Date) -> Bool { Calendar.current.isDateInToday(d) }
   private func weekdayLabel(_ d: Date) -> String { ["日", "月", "火", "水", "木", "金", "土"][TIMCore.weekdayIndex(d)] }
+}
+
+extension UsageSummary.Kind {
+  /// Range name the host view uses (TIMReportSignal).
+  var signalName: String {
+    switch self {
+    case .today: return "today"
+    case .week: return "week"
+    case .total: return "total"
+    }
+  }
+}
+
+/// Time spent on the phone is money lost: every yen amount is shown with a leading minus.
+func lossText(_ yen: Int) -> String {
+  yen > 0 ? "\u{2212}¥\(TIMCore.formatYen(yen))" : "¥\(TIMCore.formatYen(yen))"
+}
+
+/// The big figure: counts up from 0 to the (negative) amount when it first appears and whenever
+/// the amount changes. With Reduce Motion it is shown directly.
+struct CountUpLossText: View {
+  let yen: Int
+  @State private var shown: Double = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    CountingLoss(value: shown, negative: yen > 0)
+      .font(.system(size: 56, weight: .bold, design: .rounded))
+      .monospacedDigit()
+      .minimumScaleFactor(0.5)
+      .lineLimit(1)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(TIMCore.formatYen(yen))円分の損失")
+      .onAppear { run() }
+      .onChange(of: yen) { _ in run() }
+  }
+
+  private func run() {
+    if reduceMotion {
+      shown = Double(yen)
+    } else {
+      shown = 0
+      withAnimation(.easeOut(duration: 1.4)) { shown = Double(yen) }
+    }
+  }
+}
+
+/// Text whose number is interpolated by SwiftUI's animation system.
+struct CountingLoss: View, Animatable {
+  var value: Double
+  let negative: Bool
+
+  var animatableData: Double {
+    get { value }
+    set { value = newValue }
+  }
+
+  var body: some View {
+    let n = TIMCore.formatYen(Int(value.rounded()))
+    Text(negative ? "\u{2212}¥\(n)" : "¥\(n)")
+  }
 }

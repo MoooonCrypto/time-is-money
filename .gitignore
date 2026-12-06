@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Cloudflare Pages build output (scripts/build-site.js)
+/dist-site

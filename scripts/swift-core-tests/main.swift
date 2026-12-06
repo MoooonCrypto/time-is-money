@@ -51,7 +51,13 @@ check(TIMCore.isPlausibleForToday(thresholdMinutes: 20, now: date(2026, 11, 23, 
 let parsed = TIMCore.parseRuleActivity(TIMCore.ruleActivityName(ruleId: "abc.def", generation: 12))
 check(parsed?.ruleId == "abc.def" && parsed?.generation == 12, "activity roundtrip")
 check(TIMCore.parseRuleActivity("tim.total") == nil, "total is not a rule")
-check(TIMCore.parseUsageEvent("h4") == 4 && TIMCore.parseUsageEvent("h5") == nil, "usage events")
+check(TIMCore.totalMonitorSignature(short: false) != TIMCore.totalMonitorSignature(short: true), "total signature changes with short mode")
+check(TIMCore.eveningNotificationBody(rate: 1500, hours: 3) == "今日は夜9時の時点で、3時間以上／4,500円分をスマホに浪費しました。", "evening body")
+check(TIMCore.eveningNotificationBody(rate: 1500, hours: 0) == "今日は夜9時の時点で、スマホの利用は1時間未満です。", "evening body under an hour")
+check(TIMCore.highestReachedHour(["2026-11-23": [1, 2, 3, 99]], dayKey: "2026-11-23") == 3, "highest hour ignores the evening marker")
+check(TIMCore.parseUsageEvent("h4") == 4 && TIMCore.parseUsageEvent("h5") == 5 && TIMCore.parseUsageEvent("h25") == nil, "usage events")
+
+// Usage monitor signature: order/duplicates do not matter, content does
 
 // Dedupe
 var map: [String: [Int]] = [:]

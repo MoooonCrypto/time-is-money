@@ -5,7 +5,8 @@
 // day rollover works while the app is closed.
 //
 // Monitors:
-//   tim.total               00:00-23:59:59 daily, events h2..h24 (no apps/categories/domains = whole iPhone)
+//   tim.total               00:00-23:59:59 daily, events h1..h24 over the whole iPhone (notify on even hours)
+//                           (only the apps the user chose to limit; none = no monitor, no notifications)
 //   tim.rule.<id>.g<gen>    00:00-23:59:59 daily, event "limit" = today's limit for that rule
 //
 // Idempotent: a monitor is only re-registered when its signature changes, so
@@ -86,13 +87,13 @@ public enum TIMScheduler {
     var state = store.loadMonitorState()
     var desired: [String: (signature: String, limit: Int?, register: () throws -> Void)] = [:]
 
-    // 2. Whole-iPhone usage monitor (always on, even during bulk unlock).
+    // 2. Usage monitor over the whole iPhone (no selection = all activity). It drives the yen
+    //    notifications (even hours) and records the hour reached for the evening summary.
     let short = useShortThresholds
-    let totalSignature = "total;short=\(short);v2"
-    desired[TIMConstants.totalActivityName] = (totalSignature, nil, {
+    desired[TIMConstants.totalActivityName] = (TIMCore.totalMonitorSignature(short: short), nil, {
       func events(includeTwentyFour: Bool) -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
         var map: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
-        for h in TIMConstants.usageThresholdHours {
+        for h in TIMConstants.usageRecordHours {
           if h == 24 && !includeTwentyFour { continue }
           let threshold = short ? DateComponents(minute: h) : DateComponents(hour: h)
           map[DeviceActivityEvent.Name(TIMCore.usageEventName(hours: h))] = makeEvent(selection: nil, threshold: threshold)
@@ -108,6 +109,15 @@ public enum TIMScheduler {
         try center.startMonitoring(DeviceActivityName(TIMConstants.totalActivityName),
                                    during: dailySchedule, events: events(includeTwentyFour: false))
       }
+    })
+
+    // 2b. Evening summary: a daily schedule starting at 21:00 (intervalDidStart posts the notification).
+    desired[TIMConstants.eveningActivityName] = ("evening;v1", nil, {
+      let schedule = DeviceActivitySchedule(
+        intervalStart: DateComponents(hour: TIMConstants.eveningStartHour, minute: 0, second: 0),
+        intervalEnd: DateComponents(hour: TIMConstants.eveningStartHour + 1, minute: 0, second: 0),
+        repeats: true)
+      try center.startMonitoring(DeviceActivityName(TIMConstants.eveningActivityName), during: schedule, events: [:])
     })
 
     // 3. Per-rule monitors (skipped entirely during bulk unlock).
@@ -149,7 +159,7 @@ public enum TIMScheduler {
     for (name, entry) in desired {
       let current = state.records[name]
       let upToDate = current?.signature == entry.signature
-        && (name == TIMConstants.totalActivityName || current?.dayKey == dayKey)
+        && (name == TIMConstants.totalActivityName || name == TIMConstants.eveningActivityName || current?.dayKey == dayKey)
         && active.contains(name)
       if upToDate { continue }
       do {

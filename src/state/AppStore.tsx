@@ -21,7 +21,10 @@ export interface AppStore {
   monitorState: MonitorState;
   lastSync: SyncResult | null;
   /** Bumped on foreground so embedded reports re-query iOS. */
+  /** Bumped when the statistics must be re-read (rate changed, stale after backgrounding, new day). */
   refreshToken: number;
+  /** Same for the limits section (also when the limits themselves change). */
+  limitsToken: number;
   updateConfig(fn: (c: AppConfig) => AppConfig): Promise<AppConfig>;
   refresh(): Promise<void>;
   requestScreenTime(): Promise<ScreenTimeStatus>;
@@ -29,6 +32,9 @@ export interface AppStore {
 }
 
 const Ctx = createContext<AppStore | null>(null);
+
+/** Reports older than this are re-read when the app returns to the foreground. */
+const STALE_MS = 10 * 60 * 1000;
 
 const allowDebug = typeof __DEV__ !== "undefined" && __DEV__;
 
@@ -46,6 +52,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [monitorState, setMonitorState] = useState<MonitorState>({ warnings: [], activities: [] });
   const [lastSync, setLastSync] = useState<SyncResult | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  const [limitsToken, setLimitsToken] = useState(0);
+  // When the reports were last (re)loaded. They are heavy (5-10 s), so they are NOT reloaded on every
+  // refresh or tab switch: only when the data went stale (see STALE_MS) or the inputs changed.
+  const reportsLoadedAt = useRef({ at: Date.now(), day: new Date().toDateString() });
+  const bumpReports = useCallback((which: "all" | "limits") => {
+    if (which === "all") {
+      setRefreshToken((t) => t + 1);
+      reportsLoadedAt.current = { at: Date.now(), day: new Date().toDateString() };
+    }
+    setLimitsToken((t) => t + 1);
+  }, []);
 
   const persist = useCallback((next: AppConfig) => {
     configRef.current = next;
@@ -76,7 +93,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     const compacted = compactConfig(configRef.current, new Date());
     if (JSON.stringify(compacted) !== JSON.stringify(configRef.current)) persist(compacted);
     await sync();
-    setRefreshToken((t) => t + 1);
   }, [persist, sync]);
 
   // Initial load: write back the compacted config, drop unreferenced selections, sync monitors.
@@ -92,19 +108,26 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   // (e.g. returning from the Settings app).
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "active") void refresh();
+      if (s !== "active") return;
+      void refresh();
+      const last = reportsLoadedAt.current;
+      if (Date.now() - last.at > STALE_MS || last.day !== new Date().toDateString()) bumpReports("all");
     });
     return () => sub.remove();
-  }, [refresh]);
+  }, [refresh, bumpReports]);
 
   const updateConfig = useCallback(
     async (fn: (c: AppConfig) => AppConfig) => {
-      const next = compactConfig(fn(configRef.current), new Date());
+      const prev = configRef.current;
+      const next = compactConfig(fn(prev), new Date());
       persist(next);
       await sync();
+      // The yen amounts depend on the rate; the limits section on the rules.
+      if (next.hourlyRateYen !== prev.hourlyRateYen) bumpReports("all");
+      else if (JSON.stringify(next.rules) !== JSON.stringify(prev.rules)) bumpReports("limits");
       return next;
     },
-    [persist, sync],
+    [persist, sync, bumpReports],
   );
 
   const requestScreenTime = useCallback(async () => {
@@ -132,6 +155,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       monitorState,
       lastSync,
       refreshToken,
+      limitsToken,
       updateConfig,
       refresh,
       requestScreenTime,
@@ -147,6 +171,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       monitorState,
       lastSync,
       refreshToken,
+      limitsToken,
       updateConfig,
       refresh,
       requestScreenTime,

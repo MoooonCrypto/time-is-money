@@ -4,6 +4,7 @@ import {
   parseRateInput,
   ratePreview,
   shieldSubtitle,
+  eveningNotificationBody,
   usageNotificationBody,
   USAGE_THRESHOLD_HOURS,
   yenFor,
@@ -29,6 +30,12 @@ describe("money", () => {
     // 6h at 1,500 = 9,000 (cumulative, not the 2h delta of 3,000)
     expect(usageNotificationBody(1500, 6)).toBe("今日は9,000円分／6時間をスマホに浪費しました。");
     expect(usageNotificationBody(null, 2)).toContain("2時間");
+  });
+
+  test("evening summary text (same strings as TIMCore)", () => {
+    expect(eveningNotificationBody(1500, 3)).toBe("今日は夜9時の時点で、3時間以上／4,500円分をスマホに浪費しました。");
+    expect(eveningNotificationBody(1500, 0)).toBe("今日は夜9時の時点で、スマホの利用は1時間未満です。");
+    expect(eveningNotificationBody(null, 2)).toContain("2時間以上");
   });
 
   test("thresholds are every 2 hours up to 24", () => {

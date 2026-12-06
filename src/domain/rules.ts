@@ -147,7 +147,7 @@ export function saveRule(
   if (!existing) {
     if (activeRuleCount(config, now) >= MAX_RULES) throw new Error(`制限は${MAX_RULES}件まで設定できます（削除した制限の枠は翌日に空きます）`);
     const id = newId("r");
-    const rule: Rule = { id, name: draft.name.trim() || defaultRuleName(config), versions: [draftToVersion(draft, today)] };
+    const rule: Rule = { id, name: draft.name.trim(), versions: [draftToVersion(draft, today)] };
     return { config: { ...config, rules: [...config.rules, rule] }, ruleId: id, timing: "immediate", effectiveFrom: today };
   }
 
@@ -158,7 +158,7 @@ export function saveRule(
   const kept = existing.versions.filter((v) => v.effectiveFrom <= today);
   const updated: Rule = {
     ...existing,
-    name: draft.name.trim() || existing.name,
+    name: draft.name.trim(),
     versions: [...kept, draftToVersion(draft, effectiveFrom)],
   };
   return {
@@ -232,8 +232,30 @@ export function activeRuleCount(config: AppConfig, _now: Date): number {
   return config.rules.length;
 }
 
-function defaultRuleName(config: AppConfig): string {
-  return `制限${config.rules.length + 1}`;
+/**
+ * Default rule name from the picked items: "YouTube" or "YouTubeほか2件".
+ * Returns null when iOS did not expose any display name (caller keeps the numbered default).
+ */
+export function suggestRuleName(s: { applicationCount: number; categoryCount: number; webDomainCount: number; names?: string[] }): string | null {
+  const first = s.names?.[0]?.trim();
+  if (!first) return null;
+  const total = s.applicationCount + s.categoryCount + s.webDomainCount;
+  const name = total > 1 ? `${first}ほか${total - 1}件` : first;
+  return name.slice(0, 30);
+}
+
+/**
+ * A rule's name is only for groups (several apps/categories/sites as one limit: "SNS").
+ * A limit on a single item has no stored name: the app's own name is shown (rendered natively,
+ * because iOS does not hand app names to JavaScript). Old numbered defaults ("制限1") count as unnamed.
+ */
+export function isAutoName(name: string): boolean {
+  return name.trim() === "" || /^制限\d+$/.test(name.trim());
+}
+
+/** Number of picked items (apps + categories + sites). */
+export function selectionItemCount(s: { applicationCount: number; categoryCount: number; webDomainCount: number }): number {
+  return s.applicationCount + s.categoryCount + s.webDomainCount;
 }
 
 // MARK: Bulk unlock
@@ -242,6 +264,18 @@ export function bulkUnlock(config: AppConfig, now: Date): AppConfig {
   if (config.bulkUnlock.active) return config;
   const bu: BulkUnlock = { active: true, generation: config.bulkUnlock.generation + 1, changedAt: now.toISOString() };
   return { ...config, bulkUnlock: bu };
+}
+
+/**
+ * Irregular case: remove every limit at once, immediately (no next-day delay), and start over.
+ * Bumping the generation makes the native side drop all monitors and shields of the old rules.
+ */
+export function resetAllRules(config: AppConfig, now: Date): AppConfig {
+  return {
+    ...config,
+    rules: [],
+    bulkUnlock: { active: false, generation: config.bulkUnlock.generation + 1, changedAt: now.toISOString() },
+  };
 }
 
 export function resumeLimits(config: AppConfig, now: Date): AppConfig {
@@ -255,6 +289,8 @@ export function resumeLimits(config: AppConfig, now: Date): AppConfig {
 export interface RuleStatus {
   ruleId: string;
   name: string;
+  /** No group name: show the app's own name. */
+  autoName: boolean;
   selectionId: string | null;
   limitToday: number | null;
   /** Shield applied today according to native state. */
@@ -277,6 +313,7 @@ export function ruleStatuses(
     return {
       ruleId: r.id,
       name: r.name,
+      autoName: isAutoName(r.name),
       selectionId: current?.selectionId ?? last?.selectionId ?? null,
       limitToday: current ? limitForWeekday(current, weekdayIndex(now)) : null,
       lockedNow:

@@ -56,7 +56,7 @@ export default function LimitEditorSheet() {
         }}
       >
         {rule ? (
-          <Section inset footer="すぐに解除したいときは、ホームの「全制限を一括解除」を使います。">
+          <Section inset footer="すぐに解除したいときは、設定の「全制限を削除」を使います（すべての制限が消えます）。">
             {pending.length > 0 ? (
               <Row
                 inset

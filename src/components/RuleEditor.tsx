@@ -9,6 +9,8 @@ import {
   classifyChange,
   draftFromVersion,
   effectiveVersion,
+  isAutoName,
+  selectionItemCount,
   LIMIT_PRESETS_MINUTES,
   pendingVersions,
   saveRule,
@@ -49,12 +51,22 @@ export function RuleEditor({
   const pend = rule ? pendingVersions(rule, now) : [];
   const startFrom = pend.length > 0 && !pend[pend.length - 1].deleted ? pend[pend.length - 1] : current;
 
-  const [draft, setDraft] = useState<RuleDraft>(() => draftFromVersion(rule?.name ?? "", startFrom));
+  const [draft, setDraft] = useState<RuleDraft>(() =>
+    draftFromVersion(rule && !isAutoName(rule.name) ? rule.name : "", startFrom),
+  );
   const [relation, setRelation] = useState<SelectionRelation | null>(null);
+  // How many apps / categories / sites are picked. One item: the limit is named after the app
+  // itself (no name to type). Several: they form a group and need a group name ("SNS").
+  const [itemCount, setItemCount] = useState<number | null>(() => {
+    const sum = startFrom?.selectionId ? screenTime.getSelectionSummary(startFrom.selectionId) : null;
+    return sum ? selectionItemCount(sum) : null;
+  });
+  const isGroup = itemCount !== null && itemCount > 1;
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const error = validateDraft(draft);
+  const groupNameError = isGroup && draft.name.trim() === "" ? "グループ名を入力してください（例：SNS）" : null;
+  const error = validateDraft(draft) ?? groupNameError;
   const timing = classifyChange(current, draft, relation);
   const tomorrowLabel = formatDayKeyJa(addDays(today, 1));
 
@@ -64,6 +76,7 @@ export function RuleEditor({
       const res = await screenTime.pickApps(draft.selectionId, current?.selectionId ?? null);
       if (!res) return;
       setDraft((d) => ({ ...d, selectionId: res.selectionId }));
+      setItemCount(selectionItemCount(res));
       setRelation(res.relation);
     } catch (e) {
       setProblem(`アプリを選べませんでした。スクリーンタイムの許可を確認してください。（${String(e)}）`);
@@ -75,7 +88,8 @@ export function RuleEditor({
     setSaving(true);
     setProblem(null);
     try {
-      const result = saveRule(config, ruleId, draft, relation, now);
+      // A single item is named after the app itself: no stored name.
+      const result = saveRule(config, ruleId, { ...draft, name: isGroup ? draft.name : "" }, relation, now);
       haptic.success();
       await onSave(result);
     } catch (e) {
@@ -106,7 +120,7 @@ export function RuleEditor({
         </>
       }
     >
-      <Section inset title="アプリ" footer="上限は制限ごとに別々に数えます。">
+      <Section inset title="アプリ">
         {draft.selectionId ? (
           <View style={{ paddingHorizontal: space.l, paddingVertical: space.m }}>
             <SelectionLabel selectionId={draft.selectionId} />
@@ -115,19 +129,22 @@ export function RuleEditor({
         <Row inset testID="pick-apps" title={draft.selectionId ? "アプリを変更" : "アプリを選ぶ"} accent chevron onPress={() => void pick()} />
       </Section>
 
-      <Section inset title="名前">
-        <TextInput
-          value={draft.name}
-          onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
-          placeholder="SNS"
-          placeholderTextColor={color.placeholder}
-          style={s.textInput}
-          maxLength={30}
-          accessibilityLabel="制限の名前"
-          clearButtonMode="while-editing"
-          returnKeyType="done"
-        />
-      </Section>
+      {draft.selectionId && itemCount !== 1 ? (
+        <Section inset title="グループ名" footer="複数のアプリをまとめて1つの制限にするときの名前です（例：SNS、ゲーム）。">
+          <TextInput
+            testID="group-name"
+            value={draft.name}
+            onChangeText={(name) => setDraft((d) => ({ ...d, name }))}
+            placeholder="グループ名（例：SNS）"
+            placeholderTextColor={color.placeholder}
+            style={s.textInput}
+            maxLength={30}
+            accessibilityLabel="グループ名"
+            clearButtonMode="while-editing"
+            returnKeyType="done"
+          />
+        </Section>
+      ) : null}
 
       <Section inset title="1日の上限">
         <View>

@@ -9,11 +9,15 @@ import {
   deleteRule,
   draftFromVersion,
   effectiveVersion,
+  isAutoName,
   limitForWeekday,
   referencedSelectionIds,
+  resetAllRules,
   resumeLimits,
   ruleStatuses,
   saveRule,
+  selectionItemCount,
+  suggestRuleName,
   todaysLimit,
   validateDraft,
   type RuleDraft,
@@ -208,5 +212,47 @@ describe("bulk unlock", () => {
     const { config, x } = setup();
     const u = bulkUnlock(config, MON);
     expect(ruleStatuses(u, MON, [{ ruleId: x, dayKey: "2026-11-23" }])[0].lockedNow).toBe(false);
+  });
+});
+
+describe("reset all rules", () => {
+  test("removes every rule at once and bumps the generation", () => {
+    const { config } = setup();
+    const r = resetAllRules(config, MON);
+    expect(r.rules).toEqual([]);
+    expect(r.bulkUnlock).toMatchObject({ active: false, generation: config.bulkUnlock.generation + 1 });
+    expect(ruleStatuses(r, MON, [])).toEqual([]);
+  });
+});
+
+describe("suggestRuleName", () => {
+  test("uses the app name, and counts the rest", () => {
+    expect(suggestRuleName({ applicationCount: 1, categoryCount: 0, webDomainCount: 0, names: ["YouTube"] })).toBe("YouTube");
+    expect(suggestRuleName({ applicationCount: 2, categoryCount: 1, webDomainCount: 0, names: ["A", "B"] })).toBe("Aほか2件");
+  });
+  test("returns null when iOS exposes no name", () => {
+    expect(suggestRuleName({ applicationCount: 1, categoryCount: 0, webDomainCount: 0, names: [] })).toBeNull();
+    expect(suggestRuleName({ applicationCount: 1, categoryCount: 0, webDomainCount: 0 })).toBeNull();
+  });
+});
+
+describe("rule names (single app = its own name, group = group name)", () => {
+  test("empty and old numbered defaults count as unnamed", () => {
+    expect(isAutoName("")).toBe(true);
+    expect(isAutoName("制限1")).toBe(true);
+    expect(isAutoName("制限12")).toBe(true);
+    expect(isAutoName("SNS")).toBe(false);
+    expect(isAutoName("制限アプリ")).toBe(false);
+  });
+  test("counts apps, categories and sites", () => {
+    expect(selectionItemCount({ applicationCount: 1, categoryCount: 1, webDomainCount: 1 })).toBe(3);
+  });
+  test("a new rule without a name stays unnamed (no numbered default)", () => {
+    const r = saveRule(defaultConfig(), null, { ...xDraft, name: "" }, null, MON);
+    expect(r.config.rules[0].name).toBe("");
+  });
+  test("a group keeps its name", () => {
+    const r = saveRule(defaultConfig(), null, { ...xDraft, name: "SNS" }, null, MON);
+    expect(r.config.rules[0].name).toBe("SNS");
   });
 });

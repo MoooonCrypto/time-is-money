@@ -22,8 +22,16 @@ public enum TIMConstants {
   public static let ruleLimitEventName = "limit"
   public static let usageEventPrefix = "h"
 
-  /// Cumulative whole-iPhone usage thresholds (hours) that trigger a notification.
+  /// Cumulative whole-iPhone usage thresholds (hours) that trigger a notification (even hours).
   public static let usageThresholdHours: [Int] = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]
+  /// Every hour is registered as an event (1...24) so the evening summary knows the usage to the
+  /// hour; only the even ones notify.
+  public static let usageRecordHours: [Int] = Array(1...24)
+  /// Evening summary: a monitor schedule that starts at this hour (local time).
+  public static let eveningActivityName = "tim.evening"
+  public static let eveningStartHour = 21
+  /// Marker stored in the per-day "notified" list for the evening summary (not a usage hour).
+  public static let eveningMarker = 99
 
   /// Upper bound on rules; DeviceActivityCenter rejects "too many" activities
   /// (MonitoringError.excessiveActivities, no documented number).
@@ -35,6 +43,8 @@ public enum TIMConstants {
   public static let reportContextToday = "tim.today"
   public static let reportContextWeek = "tim.week"
   public static let reportContextTotal = "tim.total"
+  /// Today's usage vs. the limit of each rule (remaining time).
+  public static let reportContextLimits = "tim.limits"
   /// How far back the "累計" report asks iOS for history. iOS returns only what
   /// it still retains; the extension shows the actual covered period.
   public static let totalLookbackDays = 365
@@ -110,6 +120,18 @@ public struct TIMMonitorState: Codable, Equatable {
 }
 
 // MARK: - Pure logic
+
+/// "The report finished rendering" signal. The report extension posts it when its view appears;
+/// the app's host view listens to replace its loading screen. Carries no data (Darwin
+/// notifications cannot), so no usage ever leaves the extension.
+public enum TIMReportSignal {
+  public static func name(_ range: String) -> String { "tim.report.rendered.\(range)" }
+
+  public static func post(_ range: String) {
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name(range) as CFString), nil, nil, true)
+  }
+}
 
 public enum TIMCore {
   /// Gregorian calendar in the device time zone with Sunday as first weekday.
@@ -198,7 +220,7 @@ public enum TIMCore {
   public static func parseUsageEvent(_ name: String) -> Int? {
     guard name.hasPrefix(TIMConstants.usageEventPrefix) else { return nil }
     guard let h = Int(name.dropFirst(TIMConstants.usageEventPrefix.count)),
-      TIMConstants.usageThresholdHours.contains(h)
+      TIMConstants.usageRecordHours.contains(h)
     else { return nil }
     return h
   }
@@ -226,6 +248,23 @@ public enum TIMCore {
       return "今日は\(amount)円分／\(hours)時間をスマホに浪費しました。"
     }
     return "今日は\(hours)時間をスマホに使いました。時間の単価を設定すると円換算で表示されます。"
+  }
+
+  /// Evening (21:00) summary. The monitor extension cannot read durations; it only knows the highest
+  /// whole hour reached today, so the text says "以上" (at least).
+  /// "今日は夜9時の時点で、3時間以上／4,500円分をスマホに浪費しました。"
+  public static func eveningNotificationBody(rate: Int?, hours: Int) -> String {
+    if hours <= 0 { return "今日は夜9時の時点で、スマホの利用は1時間未満です。" }
+    if let rate = rate, rate > 0 {
+      let amount = formatYen(yen(rate: rate, minutes: hours * 60))
+      return "今日は夜9時の時点で、\(hours)時間以上／\(amount)円分をスマホに浪費しました。"
+    }
+    return "今日は夜9時の時点で、\(hours)時間以上スマホを使いました。"
+  }
+
+  /// Highest whole usage hour recorded today (ignores the evening marker).
+  public static func highestReachedHour(_ map: [String: [Int]], dayKey: String) -> Int {
+    return (map[dayKey] ?? []).filter { TIMConstants.usageRecordHours.contains($0) }.max() ?? 0
   }
 
   public static func usageNotificationIdentifier(dayKey: String, hours: Int) -> String {
@@ -269,6 +308,11 @@ public enum TIMCore {
   public static func ruleMonitorSignature(dayKey: String, limitMinutes: Int?, generation: Int,
                                           selectionId: String?) -> String {
     return "day=\(dayKey);limit=\(limitMinutes.map(String.init) ?? "none");gen=\(generation);sel=\(selectionId ?? "-")"
+  }
+
+  /// Signature of the usage monitor (tim.total): the whole iPhone, so it only depends on the mode.
+  public static func totalMonitorSignature(short: Bool) -> String {
+    return "total;short=\(short);v4;all-apps"
   }
 
   /// Sunday 00:00 ... next Sunday 00:00 containing `date`.

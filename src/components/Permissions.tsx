@@ -4,6 +4,7 @@ import { Linking, View } from "react-native";
 
 import { notificationAction, screenTimeAction } from "../domain/permissions";
 import { useAppStore } from "../state/AppStore";
+import { Glyph } from "../ui/art";
 import { Button, StateLabel, T } from "../ui/components";
 import { color, space } from "../ui/theme";
 
@@ -18,7 +19,8 @@ export function PermissionBlock({ kind }: { kind: "screenTime" | "notifications"
 
   return (
     <View style={{ gap: space.s }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.m }}>
+        <Glyph kind={isST ? "hourglass" : "bell"} size={44} />
         <T variant="headline" style={{ flex: 1 }}>
           {isST ? "スクリーンタイム" : "通知"}
         </T>
@@ -32,8 +34,8 @@ export function PermissionBlock({ kind }: { kind: "screenTime" | "notifications"
       </View>
       <T variant="subheadline" color={color.secondaryLabel}>
         {isST
-          ? "アプリごとの上限でロックし、iPhone全体の利用時間を集計します。データは端末の外に出ません。"
-          : "今日の利用が2時間、4時間と区切りを超えたときだけ、金額でお知らせします。オフでも他の機能は使えます。"}
+          ? "スマホの利用時間を集計し、制限したアプリを上限でロックします。データは端末の外に出ません。"
+          : "今日のスマホの利用が2時間、4時間と区切りを超えたときと、夜9時に、金額でお知らせします。オフでも他の機能は使えます。"}
       </T>
       {action.kind === "request" ? (
         <Button

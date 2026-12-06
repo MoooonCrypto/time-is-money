@@ -5,8 +5,12 @@ appId: com.example.timeismoney
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "スマホに使った時間を、この金額で数えます。"
+    visible: "使いすぎをお金で見える化。上限を決めてアプリをロック。"
     timeout: 90000
+- takeScreenshot: 00-onboarding-welcome
+- tapOn:
+    id: "onboarding-next"
+- assertVisible: "スマホに使った時間を、この金額で数えます。"
 - tapOn:
     id: "rate-input"
 - inputText: "1500"

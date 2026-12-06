@@ -13,6 +13,8 @@ export interface SelectionSummary {
   applicationCount: number;
   categoryCount: number;
   webDomainCount: number;
+  /** Display names of the selected items when iOS exposes them (may be empty). */
+  names?: string[];
 }
 
 export interface PickedSelection extends SelectionSummary {
@@ -73,7 +75,7 @@ export interface ScreenTimeNativeModule {
 export const NativeScreenTime =
   requireOptionalNativeModule<ScreenTimeNativeModule>("TIMScreenTime");
 
-export type UsageRange = "today" | "week" | "total";
+export type UsageRange = "today" | "week" | "total" | "limits";
 
 export interface UsageReportViewProps extends ViewProps {
   range: UsageRange;

@@ -61,6 +61,15 @@ export function usageNotificationBody(rate: number | null | undefined, hours: nu
   return `今日は${hours}時間をスマホに使いました。時間の単価を設定すると円換算で表示されます。`;
 }
 
+/** Evening (21:00) summary. Same as TIMCore.eveningNotificationBody; "以上" because only whole hours are known. */
+export function eveningNotificationBody(rate: number | null | undefined, hours: number): string {
+  if (hours <= 0) return "今日は夜9時の時点で、スマホの利用は1時間未満です。";
+  if (rate && rate > 0) {
+    return `今日は夜9時の時点で、${hours}時間以上／${formatYen(yenFor(rate, hours * 60))}円分をスマホに浪費しました。`;
+  }
+  return `今日は夜9時の時点で、${hours}時間以上スマホを使いました。`;
+}
+
 /** Same as TIMCore.shieldSubtitle */
 export function shieldSubtitle(limitMinutes: number | null | undefined): string {
   if (limitMinutes) {

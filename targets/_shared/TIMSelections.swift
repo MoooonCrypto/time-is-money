@@ -4,6 +4,7 @@
 
 import FamilyControls
 import Foundation
+import ManagedSettings
 
 public enum TIMSelectionRelation: String {
   case same
@@ -36,6 +37,35 @@ public enum TIMSelections {
 
   public static func isEmpty(_ s: FamilyActivitySelection) -> Bool {
     return s.applicationTokens.isEmpty && s.categoryTokens.isEmpty && s.webDomainTokens.isEmpty
+  }
+
+  /// Everything monitored: the union of the selections of all rules effective on `dayKey`
+  /// (deleted rules and rules not yet in effect are left out). An item in two rules is counted once.
+  /// nil = no targets (no rules), so nothing is monitored or reported.
+  public static func union(config: TIMConfig, dayKey: String, store: TIMStore = .shared)
+    -> (selection: FamilyActivitySelection, ids: [String])?
+  {
+    var apps = Set<ApplicationToken>()
+    var cats = Set<ActivityCategoryToken>()
+    var webs = Set<WebDomainToken>()
+    var ids: [String] = []
+    for rule in config.rules.prefix(TIMConstants.maxRules) {
+      guard let version = TIMCore.effectiveVersion(rule, dayKey: dayKey),
+        let id = version.selectionId,
+        let selection = load(id, store: store),
+        !isEmpty(selection)
+      else { continue }
+      apps.formUnion(selection.applicationTokens)
+      cats.formUnion(selection.categoryTokens)
+      webs.formUnion(selection.webDomainTokens)
+      ids.append(id)
+    }
+    guard !ids.isEmpty else { return nil }
+    var merged = FamilyActivitySelection()
+    merged.applicationTokens = apps
+    merged.categoryTokens = cats
+    merged.webDomainTokens = webs
+    return (merged, ids)
   }
 
   public static func relation(new: FamilyActivitySelection, base: FamilyActivitySelection) -> TIMSelectionRelation {

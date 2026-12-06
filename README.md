@@ -2,7 +2,7 @@
 
 スマホの利用時間を「自分の時間の単価（円／時間）」で円に換算して見える化し、アプリごとに決めた1日の上限で今日だけロックする iOS アプリです。
 
-- Expo SDK 58 / React Native 0.88 / Expo Router（画面・フォーム・設定ロジックは TypeScript）
+- Expo SDK 55 / React Native 0.83 / Expo Router（画面・フォーム・設定ロジックは TypeScript）
 - **Expo dev client 前提**（Expo Go では動きません）
 - Screen Time API（FamilyControls / DeviceActivity / ManagedSettings）と各拡張は Swift
 - 設定は端末内（App Group の UserDefaults）にのみ保存。アカウント・バックエンド・課金・ウィジェットはなし
@@ -36,7 +36,7 @@ npx expo run:ios --device        # 実機に dev client をビルド＆インス
 | DeviceActivityReport 拡張 | `patches/@bacons+apple-targets+5.0.0.patch` で `device-activity-report` 型を追加（`patch-package`、`npm install` 時に自動適用） | apple-targets 5.0.0 は Report 拡張（ExtensionKit, `com.apple.deviceactivityui.report-extension`）を未サポート。パッチで ExtensionKit 製品（`.appex`、`$(EXTENSIONS_FOLDER_PATH)` に埋め込み）として生成する |
 | JS ↔ Swift | ローカル Expo モジュール `modules/screen-time`（Pod 名 `TimeIsMoneyScreenTime`） | Expo autolinking で自動組み込み。Pod 名は Apple の `ScreenTime.framework` とのモジュール名衝突を避けるため |
 | ナビゲーション | Expo Router（`src/app/`） | Expo 標準 |
-| 対象 iOS | 16.4 以上（Expo SDK 58 の最小値）。`includesPastActivity` は iOS 17.4+ のみで使用 | 下記「技術的制約」参照 |
+| 対象 iOS | 16.4 以上（`config/with-deployment-target.js` で固定。SDK 55 の既定は 15.1）。`includesPastActivity` は iOS 17.4+ のみで使用 | 下記「技術的制約」参照 |
 
 ### 設定の正本（ここを編集する）
 
@@ -92,7 +92,7 @@ scripts/test-swift-core.sh    Swift 共有ロジックのテスト（Mac で実�
 ### 監視（DeviceActivity）
 | アクティビティ名 | スケジュール | イベント |
 | --- | --- | --- |
-| `tim.total` | 毎日 00:00–23:59:59 繰り返し | `h2`,`h4`,…,`h24`：アプリ・カテゴリ・Webドメイン**未指定**＝iPhone全体（Apple ドキュメント: 何も指定しないと全アプリ・カテゴリ・ドメインを含む） |
+| `tim.total` | 毎日 00:00–23:59:59 繰り返し | `h2`,`h4`,…,`h24`：**全ルールの対象（アプリ・カテゴリ・Webドメイン）の和集合**。ルールが0件のときは登録しない（通知も統計も出ない）。制限を追加・変更・適用開始するたびに署名が変わり再登録（iOS 17.4+ は `includesPastActivity: true` で当日の過去分も数える） |
 | `tim.rule.<ruleId>.g<世代>` | 毎日 00:00–23:59:59 繰り返し | `limit`：その日の曜日の上限（分）。「制限なし」の日はイベントなしで監視だけ残す（翌日の intervalDidStart を受けるため） |
 
 - 1ルール＝1つの名前付き `ManagedSettingsStore`（`tim.rule.<ruleId>`）。X の上限到達で YouTube はロックされない。
@@ -118,7 +118,7 @@ scripts/test-swift-core.sh    Swift 共有ロジックのテスト（Mac で実�
 - DeviceActivityMonitor 拡張で上限到達→ManagedSettings で Shield、翌日解除と曜日ルール切替
 - Shield Configuration（ロゴ・色・見出し「今日の利用上限に達しました」・説明「今日の利用枠20分を使い切りました。明日また使えます。」、アプリ名が取れない場合も自然な文面）、Shield Action（「閉じる」1つのみ、`.close`）
 - 全制限を一括解除（ルール保持・全体監視/通知/統計は継続）、制限設定画面からの再開（当日分を含める）、個別の即時解除なし、緩める変更は翌日反映（予定中の変更の取り消し可）
-- iPhone全体の 2〜24時間（2時間刻み）累計通知、重複防止、タップで当日統計
+- 制限に設定したアプリ全体の 2〜24時間（2時間刻み）累計通知、重複防止、タップで当日統計。統計も同じ対象（和集合）だけを集計するので、通知と金額が一致する
 - ホーム／統計：今日・今週（日〜土、日別棒グラフ）・累計（集計期間と「iOSが保持する範囲のみ」を明記）、アプリ別の時間と換算額、換算単価の表示、権限不足／制限停止中／取得中／データなしの区別、ホームから「現在の制限」「制限設定」「全制限を一括解除」
 - 開発専用：短い閾値モード、拡張ログ表示（`/dev` 画面、`__DEV__` のみ）、モックAPI（`EXPO_PUBLIC_TIM_MOCK=1` かつ `__DEV__` のときだけ）
 
