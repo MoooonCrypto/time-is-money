@@ -1,7 +1,6 @@
 import { defaultConfig, type AppConfig } from "../config";
 import { dayKey } from "../dates";
 import {
-  activeRuleCount,
   bulkUnlock,
   cancelPendingChanges,
   classifyChange,
@@ -12,7 +11,6 @@ import {
   isAutoName,
   limitForWeekday,
   referencedSelectionIds,
-  resetAllRules,
   resumeLimits,
   ruleStatuses,
   saveRule,
@@ -27,7 +25,9 @@ import {
 const MON = new Date(2026, 10, 23, 10, 0);
 const TUE = new Date(2026, 10, 24, 0, 1);
 
+const base = { kind: "limit" as const, windowStartMinute: null, windowEndMinute: null, windowDays: [] as number[], extraWindows: [] };
 const xDraft: RuleDraft = {
+  ...base,
   name: "X",
   selectionId: "selX",
   mode: "daily",
@@ -35,6 +35,7 @@ const xDraft: RuleDraft = {
   weeklyLimitMinutes: Array(7).fill(null),
 };
 const ytDraft: RuleDraft = {
+  ...base,
   name: "YouTube",
   selectionId: "selYT",
   mode: "daily",
@@ -59,14 +60,16 @@ describe("rules: independent per-app limits", () => {
   });
 
   test("status: X locked does not imply YouTube locked", () => {
-    const { config, x, yt } = setup();
+    const { config: off, x, yt } = setup();
+    const config = { ...off, rules: off.rules.map((r) => ({ ...r, enabled: true })) }; // (the app itself allows one on)
     const st = ruleStatuses(config, MON, [{ ruleId: x, dayKey: dayKey(MON) }]);
     expect(st.find((s) => s.ruleId === x)!.lockedNow).toBe(true);
     expect(st.find((s) => s.ruleId === yt)!.lockedNow).toBe(false);
   });
 
   test("yesterday's shield record does not count as locked today", () => {
-    const { config, x } = setup();
+    const { config: off, x } = setup();
+    const config = { ...off, rules: off.rules.map((r) => ({ ...r, enabled: true })) };
     const st = ruleStatuses(config, TUE, [{ ruleId: x, dayKey: dayKey(MON) }]);
     expect(st.find((s) => s.ruleId === x)!.lockedNow).toBe(false);
   });
@@ -148,22 +151,18 @@ describe("rules: loosening applies tomorrow, tightening today", () => {
     expect(todaysLimit(rule, TUE)).toBe(15);
   });
 
-  test("deleting keeps the rule today and removes it tomorrow", () => {
+  test("deleting removes the template at once", () => {
     const { config, x } = setup();
     const deleted = deleteRule(config, x, MON);
-    const rule = deleted.rules.find((r) => r.id === x)!;
-    expect(todaysLimit(rule, MON)).toBe(20);
-    expect(todaysLimit(rule, TUE)).toBeNull();
-    const st = ruleStatuses(deleted, MON, []).find((s) => s.ruleId === x)!;
-    expect(st.pending?.deleted).toBe(true);
-    // compaction on Tuesday drops the rule entirely
-    expect(compactConfig(deleted, TUE).rules.map((r) => r.id)).not.toContain(x);
+    expect(deleted.rules.map((r) => r.id)).not.toContain(x);
+    expect(deleted.rules).toHaveLength(1);
   });
 
   test("pending changes can be cancelled", () => {
     const { config, x } = setup();
-    const deleted = deleteRule(config, x, MON);
-    const restored = cancelPendingChanges(deleted, x, MON);
+    const raised = saveRule(config, x, { ...xDraft, dailyLimitMinutes: 90 }, "same", MON).config; // loosens: tomorrow
+    expect(todaysLimit(raised.rules.find((r) => r.id === x)!, TUE)).toBe(90);
+    const restored = cancelPendingChanges(raised, x, MON);
     expect(todaysLimit(restored.rules.find((r) => r.id === x)!, TUE)).toBe(20);
   });
 
@@ -189,11 +188,6 @@ describe("rules: loosening applies tomorrow, tightening today", () => {
     const v = effectiveVersion(config.rules.find((r) => r.id === x)!, "2026-11-23");
     expect(draftFromVersion("X", v)).toMatchObject({ selectionId: "selX", mode: "daily", dailyLimitMinutes: 20 });
   });
-
-  test("rule count includes rules pending deletion (their monitor still runs today)", () => {
-    const { config, x } = setup();
-    expect(activeRuleCount(deleteRule(config, x, MON), MON)).toBe(2);
-  });
 });
 
 describe("bulk unlock", () => {
@@ -212,16 +206,6 @@ describe("bulk unlock", () => {
     const { config, x } = setup();
     const u = bulkUnlock(config, MON);
     expect(ruleStatuses(u, MON, [{ ruleId: x, dayKey: "2026-11-23" }])[0].lockedNow).toBe(false);
-  });
-});
-
-describe("reset all rules", () => {
-  test("removes every rule at once and bumps the generation", () => {
-    const { config } = setup();
-    const r = resetAllRules(config, MON);
-    expect(r.rules).toEqual([]);
-    expect(r.bulkUnlock).toMatchObject({ active: false, generation: config.bulkUnlock.generation + 1 });
-    expect(ruleStatuses(r, MON, [])).toEqual([]);
   });
 });
 

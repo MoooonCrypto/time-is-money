@@ -1,6 +1,6 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["ScreenTimeModule", "TIMUsageReportModule", "TIMSelectionLabelModule"]
+    "modules": ["ScreenTimeModule", "TIMUsageReportModule", "TIMSelectionLabelModule", "TIMWheelPickerModule", "TIMDateTimePickerModule"]
   }
 }

@@ -1,30 +1,17 @@
-// Rules as quiet rows: name, today's limit, state (symbol + text; colored only when locked).
+// Time-limit templates as rows: symbol, name, one short line, and the on/off switch.
+// The template that is on is lifted into a card at the top of the screen (ActiveTemplate).
 import { router } from "expo-router";
 import React from "react";
-import { View } from "react-native";
+import { StyleSheet, Switch, View } from "react-native";
 
-import { formatDayKeyJa, weekdayOfKey } from "../domain/dates";
 import { formatDuration } from "../domain/money";
-import { screenTime } from "../native/screenTime";
-import {
-  limitForWeekday,
-  ruleStatuses,
-  selectionItemCount,
-  type RuleStatus,
-} from "../domain/rules";
+import { dayKey } from "../domain/dates";
+import { effectiveVersion, ruleStatuses, type RuleStatus } from "../domain/rules";
+import { describeDays, describeWindow, setRuleEnabled } from "../domain/templates";
 import { useAppStore } from "../state/AppStore";
-import { Glyph } from "../ui/art";
+import { haptic, Icon, Row } from "../ui/components";
+import { color } from "../ui/theme";
 import { SelectionLabel } from "./SelectionLabel";
-import { Row, StateLabel, T } from "../ui/components";
-import { color, space } from "../ui/theme";
-
-function stateFor(st: RuleStatus) {
-  if (st.notYetEffective) return <StateLabel tone="quiet" label="明日から" />;
-  if (st.lockedNow)
-    return <StateLabel tone="alert" icon="lock.fill" label="ロック中" />;
-  if (!st.limitToday) return <StateLabel tone="quiet" label="今日は制限なし" />;
-  return null;
-}
 
 export function useRuleRows() {
   const store = useAppStore();
@@ -34,76 +21,85 @@ export function useRuleRows() {
   };
 }
 
-export function RuleRows({ showPending }: { showPending?: boolean }) {
+/** The one short line under a template's name: its schedule. */
+export function scheduleLine(st: RuleStatus): string {
+  const v = st.version ?? st.pending?.version ?? null;
+  if (!v) return "";
+  if (v.kind === "window") {
+    const extra = v.extraWindows?.length ?? 0;
+    return `${describeWindow(v)}　${describeDays(v.windowDays)}${extra > 0 ? `　ほか${extra}件` : ""}`;
+  }
+  if (v.mode === "daily") return v.dailyLimitMinutes ? `${formatDuration(v.dailyLimitMinutes)}／日` : "";
+  return "曜日別";
+}
+
+/** Switch that turns a template on (every other one goes off) or off. */
+function useToggle() {
   const store = useAppStore();
-  const { statuses } = useRuleRows();
   const canEdit = store.screenTimeStatus === "approved";
+  return {
+    canEdit,
+    toggle: (id: string, on: boolean) => {
+      if (!canEdit) return router.push("/permissions");
+      const rule = store.config.rules.find((r) => r.id === id);
+      const v = rule ? (effectiveVersion(rule, dayKey(new Date())) ?? rule.versions[rule.versions.length - 1]) : null;
+      // A template without apps (SNS before its apps are chosen) opens its editor instead of switching on.
+      if (on && v && !v.selectionId) return router.push({ pathname: "/limit-editor", params: { id } });
+      haptic.selection();
+      void store.updateConfig((c) => setRuleEnabled(c, id, on));
+    },
+  };
+}
+
+function Name({ st }: { st: RuleStatus }) {
+  // A legacy limit without a name shows the app itself.
+  return st.autoName && st.selectionId ? <SelectionLabel selectionId={st.selectionId} showTitles maxIcons={1} /> : null;
+}
+
+/** Hours and minutes left of a strict template's release timer. */
+function releaseText(releaseAt: number): string {
+  const ms = Math.max(0, releaseAt - Date.now());
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return h > 0 ? `${h}時間${m}分後に解除` : `${m}分後に解除`;
+}
+
+/** All templates: name, schedule, and the on/off switch (a lock instead for a strict one). */
+export function RuleRows() {
+  const { statuses } = useRuleRows();
+  const { canEdit, toggle } = useToggle();
   return (
     <>
-      {statuses.map((st) => {
-        // Old rules without a group name that cover several items: no single app name to show.
-        const sum =
-          st.autoName && st.selectionId
-            ? screenTime.getSelectionSummary(st.selectionId)
-            : null;
-        const unnamedGroup = !!sum && selectionItemCount(sum) > 1;
-        return (
-          <Row
-            key={st.ruleId}
-            testID={`rule-${st.ruleId}`}
-            title={
-              st.autoName ? (unnamedGroup ? "複数のアプリ" : "アプリ") : st.name
-            }
-            // A single app is shown under its own name (drawn natively); a group under its group name.
-            titleNode={
-              st.autoName && st.selectionId && !unnamedGroup ? (
-                <SelectionLabel
-                  selectionId={st.selectionId}
-                  showTitles
-                  maxIcons={1}
-                />
-              ) : undefined
-            }
-            subtitle={
-              showPending && st.pending
-                ? pendingText(st.pending, st.limitToday)
-                : undefined
-            }
-            value={st.limitToday ? formatDuration(st.limitToday) : undefined}
-            trailing={<View>{stateFor(st)}</View>}
-            disabled={!canEdit}
-            onPress={() =>
-              router.push({
-                pathname: "/limit-editor",
-                params: { id: st.ruleId },
-              })
-            }
-          />
-        );
-      })}
+      {statuses.map((st) => (
+        <Row
+          key={st.ruleId}
+          testID={`rule-${st.ruleId}`}
+          title={st.autoName ? "アプリ" : st.name}
+          titleNode={st.autoName && st.selectionId ? <Name st={st} /> : undefined}
+          subtitle={st.strict && st.releaseAt !== null ? releaseText(st.releaseAt) : scheduleLine(st)}
+          trailing={
+            st.strict ? (
+              <View accessibilityLabel="厳格モード" style={s.badge}>
+                <Icon name="lock.fill" size={18} tint={color.accent} />
+              </View>
+            ) : (
+              <Switch
+                trackColor={{ true: color.accent }}
+                testID={`toggle-${st.ruleId}`}
+                accessibilityLabel={st.autoName ? "アプリ" : st.name}
+                value={st.enabled}
+                onValueChange={(on) => toggle(st.ruleId, on)}
+              />
+            )
+          }
+          disabled={!canEdit}
+          onPress={() => router.push({ pathname: "/limit-editor", params: { id: st.ruleId } })}
+        />
+      ))}
     </>
   );
 }
 
-/** What a not-yet-effective change will do, e.g. "12/5(金)から 1時間に変更". */
-function pendingText(
-  p: NonNullable<RuleStatus["pending"]>,
-  currentLimit: number | null,
-): string {
-  const from = formatDayKeyJa(p.effectiveFrom);
-  if (p.deleted) return `${from}に削除`;
-  const limit = limitForWeekday(p.version, weekdayOfKey(p.effectiveFrom));
-  if (limit === currentLimit) return `${from}から 対象アプリを変更`;
-  return `${from}から ${limit ? `${formatDuration(limit)}に変更` : "制限なしに変更"}`;
-}
-
-export function NoRules() {
-  return (
-    <View style={{ gap: space.m, alignItems: "flex-start" }}>
-      <Glyph kind="lock" size={48} />
-      <T variant="subheadline" color={color.secondaryLabel}>
-        まだ制限はありません。使いすぎたくないアプリに、1日の上限を決めましょう。
-      </T>
-    </View>
-  );
-}
+const s = StyleSheet.create({
+  badge: { flexDirection: "row", alignItems: "center", gap: 5 },
+});

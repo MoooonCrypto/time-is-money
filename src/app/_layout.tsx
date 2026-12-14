@@ -6,11 +6,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { configureForegroundPresentation, routeForNotificationResponse } from "../native/notifications";
 import { AppStoreProvider } from "../state/AppStore";
+import { ProProvider } from "../state/Pro";
 import { useHeaderOptions } from "../ui/navigation";
 
 configureForegroundPresentation();
 
-/** Tapping a usage notification opens today's statistics (cold start and running app). */
+/** Tapping a usage notification opens Home (cold start and running app). */
 function useNotificationRouting() {
   useEffect(() => {
     let handled: string | null = null;
@@ -35,6 +36,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppStoreProvider>
+        <ProProvider>
         <StatusBar style="auto" />
         <Stack screenOptions={plain}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -43,10 +45,12 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={{ ...grouped, title: "設定" }} />
           <Stack.Screen name="permissions" options={{ ...grouped, title: "アクセス許可" }} />
           <Stack.Screen name="dev" options={{ ...grouped, title: "開発用" }} />
-          <Stack.Screen name="stats" options={{ title: "統計" }} />
-          <Stack.Screen name="limit-editor" options={{ ...sheet, title: "制限" }} />
-          <Stack.Screen name="rate" options={{ ...sheet, title: "1時間の価値" }} />
+          <Stack.Screen name="limit-editor" options={{ ...sheet, title: "" }} />
+          <Stack.Screen name="reset" options={sheet} />
+          <Stack.Screen name="paywall" options={{ ...sheet, title: "" }} />
+          <Stack.Screen name="goals" options={{ ...sheet, title: "目標" }} />
         </Stack>
+        </ProProvider>
       </AppStoreProvider>
     </SafeAreaProvider>
   );

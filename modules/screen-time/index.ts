@@ -63,6 +63,7 @@ export interface ScreenTimeNativeModule {
   presentActivityPicker(
     initialSelectionId: string | null,
     baseSelectionId: string | null,
+    title: string | null,
   ): Promise<PickedSelection | null>;
   getSelectionSummary(id: string): SelectionSummary | null;
   compareSelections(newId: string, baseId: string): SelectionRelation | null;
@@ -75,7 +76,7 @@ export interface ScreenTimeNativeModule {
 export const NativeScreenTime =
   requireOptionalNativeModule<ScreenTimeNativeModule>("TIMScreenTime");
 
-export type UsageRange = "today" | "week" | "total" | "limits";
+export type UsageRange = "today" | "week" | "total" | "limits" | "stats-day" | "stats-week";
 
 export interface UsageReportViewProps extends ViewProps {
   range: UsageRange;
@@ -86,6 +87,24 @@ export interface SelectionLabelViewProps extends ViewProps {
   selectionId: string | null;
   maxIcons?: number;
   showTitles?: boolean;
+}
+
+export interface WheelPickerViewProps extends ViewProps {
+  /** Total minutes (hours * 60 + minutes). */
+  value: number;
+  /** Largest value of the hours wheel (23 for a time of day). */
+  maxHours: number;
+  hourUnit: string;
+  minuteUnit: string;
+  onWheelChange?: (event: { nativeEvent: { value: number } }) => void;
+}
+
+export interface DateTimePickerViewProps extends ViewProps {
+  /** Epoch milliseconds. */
+  value: number;
+  minimumDate: number;
+  maximumDate: number;
+  onDatePicked?: (event: { nativeEvent: { value: number } }) => void;
 }
 
 function optionalView<P extends object>(name: string): ComponentType<P> | null {
@@ -99,3 +118,5 @@ function optionalView<P extends object>(name: string): ComponentType<P> | null {
 
 export const NativeUsageReportView = optionalView<UsageReportViewProps>("TIMUsageReport");
 export const NativeSelectionLabelView = optionalView<SelectionLabelViewProps>("TIMSelectionLabel");
+export const NativeWheelPickerView = optionalView<WheelPickerViewProps>("TIMWheelPicker");
+export const NativeDateTimePickerView = optionalView<DateTimePickerViewProps>("TIMDateTimePicker");

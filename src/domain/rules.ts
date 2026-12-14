@@ -11,23 +11,37 @@
 //  - Anything that loosens (higher limit, 制限なし, removed apps, deletion) ... tomorrow
 //  - Bulk unlock / resume ...................... immediate, rules are kept
 
-import type { AppConfig, BulkUnlock, LimitMode, Rule, RuleVersion, WeeklyLimits } from "./config";
-import { MAX_RULES } from "./config";
+import type { AppConfig, BulkUnlock, LimitMode, Rule, RuleKind, RuleVersion, WeeklyLimits, WindowSpan } from "./config";
+import { MAX_RULES, MAX_WINDOWS } from "./config";
 import { addDays, dayKey, type DayKey, weekdayIndex } from "./dates";
+import { compactDetox } from "./detox";
+import { ALL_DAYS, isInWindow, windowLength } from "./window";
 
 export type SelectionRelation = "same" | "superset" | "other";
 export type ChangeTiming = "immediate" | "nextDay";
 
 export interface RuleDraft {
   name: string;
+  kind: RuleKind;
+  /** Window only (see RuleVersion). */
+  windowStartMinute: number | null;
+  windowEndMinute: number | null;
+  windowDays: number[];
+  /** Window only: further windows (Pro). */
+  extraWindows: WindowSpan[];
   selectionId: string | null;
   mode: LimitMode;
   dailyLimitMinutes: number | null;
   weeklyLimitMinutes: WeeklyLimits;
 }
 
+/** Selection id meaning every app and website (a time-of-day window only; native: TIMSelections.allAppsId). */
+export const ALL_APPS_ID = "tim.all";
+
 export const LIMIT_PRESETS_MINUTES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180] as const;
 export const MIN_LIMIT_MINUTES = 1;
+/** DeviceActivity rejects schedules shorter than 15 minutes. */
+export const MIN_WINDOW_MINUTES = 15;
 export const MAX_LIMIT_MINUTES = 23 * 60 + 59;
 
 let idCounter = 0;
@@ -43,7 +57,8 @@ export function effectiveVersion(rule: Rule, day: DayKey): RuleVersion | null {
 }
 
 /** Limit in minutes for a weekday (0 = Sunday), null = no limit. */
-export function limitForWeekday(v: Pick<RuleVersion, "mode" | "dailyLimitMinutes" | "weeklyLimitMinutes">, weekday: number): number | null {
+export function limitForWeekday(v: Pick<RuleVersion, "mode" | "dailyLimitMinutes" | "weeklyLimitMinutes"> & { kind?: RuleKind }, weekday: number): number | null {
+  if (v.kind === "window") return null;
   const raw = v.mode === "weekly" ? (v.weeklyLimitMinutes[weekday] ?? null) : v.dailyLimitMinutes;
   return raw !== null && raw > 0 ? raw : null;
 }
@@ -61,6 +76,19 @@ export function pendingVersions(rule: Rule, now: Date): RuleVersion[] {
 
 export function validateDraft(draft: RuleDraft): string | null {
   if (!draft.selectionId) return "制限するアプリを選んでください";
+  if (draft.kind === "limit" && draft.selectionId === ALL_APPS_ID) return "上限時間にはアプリを選んでください";
+  if (draft.kind === "window") {
+    const { windowStartMinute: a, windowEndMinute: b } = draft;
+    if (a === null || b === null) return "時間帯を設定してください";
+    if (windowLength(a, b) < MIN_WINDOW_MINUTES) return "時間帯は15分以上にしてください";
+    if (draft.windowDays.length === 0) return "曜日を1つ以上選んでください";
+    if (draft.extraWindows.length > MAX_WINDOWS - 1) return `時間帯は${MAX_WINDOWS}つまでです`;
+    for (const w of draft.extraWindows) {
+      if (windowLength(w.start, w.end) < MIN_WINDOW_MINUTES) return "時間帯は15分以上にしてください";
+      if (w.days.length === 0) return "曜日を1つ以上選んでください";
+    }
+    return null;
+  }
   const check = (m: number | null) =>
     m === null || (Number.isInteger(m) && m >= MIN_LIMIT_MINUTES && m <= MAX_LIMIT_MINUTES);
   if (draft.mode === "daily") {
@@ -76,6 +104,8 @@ export function validateDraft(draft: RuleDraft): string | null {
 
 /** Is the draft at least as strict as `current` on every weekday? */
 export function isTighteningOnly(current: RuleVersion, draft: RuleDraft, relation: SelectionRelation | null): boolean {
+  // Templates can be switched off at any time, so a time-of-day window has no delay to protect.
+  if (draft.kind === "window" || current.kind === "window") return true;
   const selectionOk =
     draft.selectionId === current.selectionId || relation === "same" || relation === "superset";
   if (!selectionOk) return false;
@@ -98,6 +128,11 @@ function draftToVersion(draft: RuleDraft, effectiveFrom: DayKey): RuleVersion {
     versionId: newId("v"),
     effectiveFrom,
     deleted: false,
+    kind: draft.kind,
+    windowStartMinute: draft.kind === "window" ? draft.windowStartMinute : null,
+    windowEndMinute: draft.kind === "window" ? draft.windowEndMinute : null,
+    windowDays: draft.kind === "window" ? [...draft.windowDays].sort((x, y) => x - y) : [],
+    extraWindows: draft.kind === "window" ? draft.extraWindows.map((w) => ({ ...w, days: [...w.days].sort((x, y) => x - y) })) : [],
     selectionId: draft.selectionId,
     mode: draft.mode,
     dailyLimitMinutes: draft.mode === "daily" ? draft.dailyLimitMinutes : null,
@@ -106,12 +141,30 @@ function draftToVersion(draft: RuleDraft, effectiveFrom: DayKey): RuleVersion {
   };
 }
 
+export { ALL_DAYS, windowLength };
+
 export function draftFromVersion(name: string, v: RuleVersion | null): RuleDraft {
   if (!v) {
-    return { name, selectionId: null, mode: "daily", dailyLimitMinutes: 30, weeklyLimitMinutes: Array(7).fill(30) };
+    return {
+      name,
+      kind: "window",
+      windowStartMinute: 22 * 60,
+      windowEndMinute: 7 * 60,
+      windowDays: ALL_DAYS,
+      extraWindows: [],
+      selectionId: null,
+      mode: "daily",
+      dailyLimitMinutes: 30,
+      weeklyLimitMinutes: Array(7).fill(30),
+    };
   }
   return {
     name,
+    kind: v.kind,
+    windowStartMinute: v.windowStartMinute ?? 22 * 60,
+    windowEndMinute: v.windowEndMinute ?? 7 * 60,
+    windowDays: v.windowDays.length > 0 ? v.windowDays : ALL_DAYS,
+    extraWindows: v.extraWindows ?? [],
     selectionId: v.selectionId,
     mode: v.mode,
     dailyLimitMinutes: v.dailyLimitMinutes ?? (v.mode === "weekly" ? 30 : null),
@@ -147,10 +200,13 @@ export function saveRule(
   if (!existing) {
     if (activeRuleCount(config, now) >= MAX_RULES) throw new Error(`制限は${MAX_RULES}件まで設定できます（削除した制限の枠は翌日に空きます）`);
     const id = newId("r");
-    const rule: Rule = { id, name: draft.name.trim(), versions: [draftToVersion(draft, today)] };
+    // A new template starts switched off: turning it on is its own, visible step.
+    const rule: Rule = { id, name: draft.name.trim(), enabled: false, strict: false, releaseAt: null, versions: [draftToVersion(draft, today)] };
     return { config: { ...config, rules: [...config.rules, rule] }, ruleId: id, timing: "immediate", effectiveFrom: today };
   }
 
+  // A strict template cannot be edited until its release timer has ended.
+  if (existing.strict) throw new Error("厳格モード中は編集できません");
   const current = effectiveVersion(existing, today);
   const timing = classifyChange(current, draft, relation);
   const effectiveFrom = timing === "immediate" ? today : tomorrow;
@@ -169,28 +225,12 @@ export function saveRule(
   };
 }
 
-/** Deleting loosens, so it takes effect tomorrow. The rule stays active today. */
-export function deleteRule(config: AppConfig, ruleId: string, now: Date): AppConfig {
-  const today = dayKey(now);
-  const tomorrow = addDays(today, 1);
-  return {
-    ...config,
-    rules: config.rules.map((r) => {
-      if (r.id !== ruleId) return r;
-      const current = effectiveVersion(r, today);
-      const kept = r.versions.filter((v) => v.effectiveFrom <= today);
-      const tomb: RuleVersion = {
-        versionId: newId("v"),
-        effectiveFrom: tomorrow,
-        deleted: true,
-        selectionId: current?.selectionId ?? null,
-        mode: current?.mode ?? "daily",
-        dailyLimitMinutes: null,
-        weeklyLimitMinutes: Array(7).fill(null),
-      };
-      return { ...r, versions: [...kept, tomb] };
-    }),
-  };
+/**
+ * Deletes a template at once. Callers switch it off first (and sync) so the native side releases
+ * its shield; a template that is already off has no effect to wait for.
+ */
+export function deleteRule(config: AppConfig, ruleId: string, _now: Date): AppConfig {
+  return { ...config, rules: config.rules.filter((r) => r.id !== ruleId) };
 }
 
 /** Cancels pending (tomorrow) changes, including a pending deletion. */
@@ -215,12 +255,13 @@ export function compactConfig(config: AppConfig, now: Date): AppConfig {
     if (!current && future.length === 0) return [];
     return [{ ...r, versions: [...(current ? [current] : []), ...future] }];
   });
-  return { ...config, rules };
+  return { ...config, rules, detox: compactDetox(config.detox, now) };
 }
 
 export function referencedSelectionIds(config: AppConfig): string[] {
   const ids = new Set<string>();
   for (const r of config.rules) for (const v of r.versions) if (v.selectionId) ids.add(v.selectionId);
+  if (config.detox.selectionId) ids.add(config.detox.selectionId);
   return [...ids];
 }
 
@@ -266,18 +307,6 @@ export function bulkUnlock(config: AppConfig, now: Date): AppConfig {
   return { ...config, bulkUnlock: bu };
 }
 
-/**
- * Irregular case: remove every limit at once, immediately (no next-day delay), and start over.
- * Bumping the generation makes the native side drop all monitors and shields of the old rules.
- */
-export function resetAllRules(config: AppConfig, now: Date): AppConfig {
-  return {
-    ...config,
-    rules: [],
-    bulkUnlock: { active: false, generation: config.bulkUnlock.generation + 1, changedAt: now.toISOString() },
-  };
-}
-
 export function resumeLimits(config: AppConfig, now: Date): AppConfig {
   if (!config.bulkUnlock.active) return config;
   const bu: BulkUnlock = { active: false, generation: config.bulkUnlock.generation + 1, changedAt: now.toISOString() };
@@ -289,6 +318,13 @@ export function resumeLimits(config: AppConfig, now: Date): AppConfig {
 export interface RuleStatus {
   ruleId: string;
   name: string;
+  enabled: boolean;
+  strict: boolean;
+  /** Epoch ms the strict release timer ends, or null. */
+  releaseAt: number | null;
+  kind: RuleKind;
+  /** The version in effect today (null before it starts). */
+  version: RuleVersion | null;
   /** No group name: show the app's own name. */
   autoName: boolean;
   selectionId: string | null;
@@ -313,11 +349,20 @@ export function ruleStatuses(
     return {
       ruleId: r.id,
       name: r.name,
+      enabled: r.enabled,
+      strict: r.strict,
+      releaseAt: r.releaseAt,
+      kind: (current ?? last)?.kind ?? "limit",
+      version: current,
       autoName: isAutoName(r.name),
       selectionId: current?.selectionId ?? last?.selectionId ?? null,
       limitToday: current ? limitForWeekday(current, weekdayIndex(now)) : null,
       lockedNow:
-        !config.bulkUnlock.active && shieldedToday.some((s) => s.ruleId === r.id && s.dayKey === today),
+        r.enabled &&
+        !config.bulkUnlock.active &&
+        (current?.kind === "window"
+          ? isInWindow(current, now)
+          : shieldedToday.some((s) => s.ruleId === r.id && s.dayKey === today)),
       pending: last ? { effectiveFrom: last.effectiveFrom, deleted: last.deleted, version: last } : null,
       notYetEffective: !current,
     };

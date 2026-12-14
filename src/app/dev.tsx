@@ -6,15 +6,20 @@ import { Switch, View } from "react-native";
 
 import { screenTime } from "../native/screenTime";
 import { useAppStore } from "../state/AppStore";
+import { usePro } from "../state/Pro";
 import { Button, Row, Screen, Section, T } from "../ui/components";
 import { color, space } from "../ui/theme";
 
 export default function DevScreen() {
   const store = useAppStore();
+  const pro = usePro();
   if (!__DEV__) return <Redirect href="/" />;
   const log = screenTime.getDiagnosticsLog().slice(-40).reverse();
   return (
     <Screen grouped>
+      <Section inset footer="開発ビルドだけ。Proの機能を購入なしで試します。">
+        <Row inset title="Proにする" trailing={<Switch value={pro.isPro} onValueChange={(v) => pro.devSetPro(v)} />} />
+      </Section>
       <Section inset footer="お知らせの区切りを時間から分に置き換えます（2分、4分…）。アプリの上限は編集画面で1〜3分を選べます。Releaseビルドでは無視されます。">
         <Row
           inset

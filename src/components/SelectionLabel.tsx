@@ -2,6 +2,7 @@ import React from "react";
 import { View } from "react-native";
 
 import { NativeSelectionLabelView } from "../../modules/screen-time";
+import { ALL_APPS_ID } from "../domain/rules";
 import { screenTime } from "../native/screenTime";
 import { Icon, T } from "../ui/components";
 import { color } from "../ui/theme";
@@ -22,6 +23,16 @@ export function SelectionLabel({
         <Icon name="app.dashed" size={18} tint={color.tertiaryLabel} />
         <T variant="subheadline" color={color.secondaryLabel}>
           アプリ未選択
+        </T>
+      </View>
+    );
+  }
+  if (selectionId === ALL_APPS_ID) {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon name="square.grid.2x2.fill" size={18} tint={color.accent} />
+        <T variant="subheadline" color={color.secondaryLabel}>
+          すべてのアプリ
         </T>
       </View>
     );

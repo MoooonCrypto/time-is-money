@@ -19,14 +19,31 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     if activity.rawValue == TIMConstants.eveningActivityName {
       handleEveningSummary(now: Date())
     }
+    // A window opens: apply its shield (a few seconds ahead, the callback can come early).
+    if TIMCore.parseWindowActivity(activity.rawValue) != nil {
+      TIMShieldController.reconcileWindows(config: store.loadConfig(), skew: 3, store: store)
+    }
     TIMScheduler.sync(source: "intervalDidStart")
   }
 
   override func intervalDidEnd(for activity: DeviceActivityName) {
     super.intervalDidEnd(for: activity)
-    // Intentionally no shield changes here: stopMonitoring() during a re-sync
+    // Intentionally no limit-shield changes here: stopMonitoring() during a re-sync
     // also calls intervalDidEnd, and today's shields must survive that.
     store.log("monitor", "intervalDidEnd \(activity.rawValue)")
+    // The detox is the exception: its monitor ends exactly when the detox does. A re-registered detox
+    // (new end time) has a different activity name, so an old monitor ending cannot release a new one.
+    // A window closes (the clock decides, so a re-sync that stops the monitor is harmless).
+    if TIMCore.parseWindowActivity(activity.rawValue) != nil {
+      TIMShieldController.reconcileWindows(config: store.loadConfig(), skew: 3, store: store)
+    }
+    // A strict template's release timer ended: it counts as off now (a few seconds of skew for early callbacks).
+    if activity.rawValue.hasPrefix(TIMCore.releaseActivityPrefix) {
+      TIMShieldController.reconcile(config: store.loadConfig(), now: Date().addingTimeInterval(3), store: store)
+    }
+    if let endedAtMs = TIMCore.parseDetoxActivity(activity.rawValue) {
+      TIMShieldController.reconcileDetox(config: store.loadConfig(), endedEndsAtMs: endedAtMs, store: store)
+    }
   }
 
   override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {

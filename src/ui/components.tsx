@@ -304,10 +304,10 @@ export function Button({
 }
 
 /** Small header-row action ("編集", settings gear), 44pt hit area. */
-export function HeaderAction({ label, icon, onPress, testID, side = "right" }: { label: string; icon?: SFSymbol; onPress: () => void; testID?: string; side?: "left" | "right" }) {
+export function HeaderAction({ label, icon, onPress, testID, side = "right", iconSize = 20 }: { label: string; icon?: SFSymbol; onPress: () => void; testID?: string; side?: "left" | "right"; iconSize?: number }) {
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} hitSlop={10} onPress={onPress} style={({ pressed }) => [s.headerAction, side === "left" && { alignItems: "flex-start" }, pressed && { opacity: 0.5 }]}>
-      {icon ? <Icon name={icon} size={20} tint={color.accent} weight="medium" /> : <T variant="body" color={color.accent}>{label}</T>}
+      {icon ? <Icon name={icon} size={iconSize} tint={color.accent} weight="medium" /> : <T variant="body" color={color.accent}>{label}</T>}
     </Pressable>
   );
 }

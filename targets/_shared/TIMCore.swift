@@ -20,6 +20,11 @@ public enum TIMConstants {
   public static let totalActivityName = "tim.total"
   public static let ruleActivityPrefix = "tim.rule."
   public static let ruleLimitEventName = "limit"
+  /// Digital detox: one-shot DeviceActivity "tim.detox.<endsAt in epoch ms>" and its own ManagedSettingsStore.
+  public static let detoxActivityPrefix = "tim.detox."
+  public static let detoxStoreName = "tim.detox"
+  /// DeviceActivity rejects schedules shorter than 15 minutes.
+  public static let minDetoxMinutes = 15
   public static let usageEventPrefix = "h"
 
   /// Cumulative whole-iPhone usage thresholds (hours) that trigger a notification (even hours).
@@ -36,6 +41,8 @@ public enum TIMConstants {
   /// Upper bound on rules; DeviceActivityCenter rejects "too many" activities
   /// (MonitoringError.excessiveActivities, no documented number).
   public static let maxRules = 15
+  /// Most windows one template can have (each weekday of each window is one DeviceActivity schedule).
+  public static let maxWindowsPerTemplate = 4
 
   public static let usageNotificationPrefix = "tim.usage."
 
@@ -45,6 +52,9 @@ public enum TIMConstants {
   public static let reportContextTotal = "tim.total"
   /// Today's usage vs. the limit of each rule (remaining time).
   public static let reportContextLimits = "tim.limits"
+  /// The 統計 tab: today by the hour / this week by the day, with the goals and the top 10 apps.
+  public static let reportContextStatsDay = "tim.stats.day"
+  public static let reportContextStatsWeek = "tim.stats.week"
   /// How far back the "累計" report asks iOS for history. iOS returns only what
   /// it still retains; the extension shows the actual covered period.
   public static let totalLookbackDays = 365
@@ -59,19 +69,60 @@ public struct TIMConfig: Codable, Equatable {
   public var onboardingCompleted: Bool?
   public var rules: [TIMRule]
   public var bulkUnlock: TIMBulkUnlock
+  /// nil in configs written before the detox existed.
+  public var detox: TIMDetox?
+  /// Screen-time goals per weekday (the stats report compares usage with them). nil in old configs.
+  public var goals: TIMGoals?
+  /// Written by TypeScript (the ready-made templates were added); unused natively.
+  public var defaultsSeeded: Bool?
   /// Development only. Ignored unless the native code is compiled with DEBUG.
   public var debugShortThresholds: Bool?
 
   public static let empty = TIMConfig(
     schemaVersion: 1, hourlyRateYen: nil, onboardingCompleted: false, rules: [],
     bulkUnlock: TIMBulkUnlock(active: false, generation: 0, changedAt: nil),
+    detox: nil, goals: nil, defaultsSeeded: nil,
     debugShortThresholds: nil)
+}
+
+public struct TIMGoals: Codable, Equatable {
+  public var set: Bool
+  /// Minutes per weekday, index 0 = Sunday; nil = no goal that day.
+  public var dailyMinutes: [Int?]
+
+  /// The goal for a weekday (0 = Sunday), or nil.
+  public func minutes(weekday: Int) -> Int? {
+    guard set, weekday >= 0, weekday < dailyMinutes.count, let m = dailyMinutes[weekday], m > 0 else { return nil }
+    return m
+  }
 }
 
 public struct TIMRule: Codable, Equatable {
   public var id: String
   public var name: String
+  /// nil in configs written before templates existed (= on). Several templates can be on at once.
+  public var enabled: Bool?
+  /// 厳格: the app cannot switch it off or delete it; releasing starts a 24 hour timer (releaseAt).
+  public var strict: Bool?
+  /// Epoch milliseconds at which a strict template's release timer ends; from then on it counts as off.
+  public var releaseAt: Double?
   public var versions: [TIMRuleVersion]
+
+  /// On at `now`: switched on and not past the end of a release timer. Native code never writes the
+  /// config, so a released template is simply treated as off here until the app tidies the flags.
+  public func isOn(at now: Date = Date()) -> Bool {
+    guard enabled != false else { return false }
+    if let end = releaseAt, end <= now.timeIntervalSince1970 * 1000 { return false }
+    return true
+  }
+}
+
+/// One time-of-day window of a template: minutes from midnight (the end may be earlier than the start,
+/// then it crosses midnight) on the weekdays (0 = Sunday) on which it starts.
+public struct TIMWindow: Codable, Equatable {
+  public var start: Int
+  public var end: Int
+  public var days: [Int]
 }
 
 public struct TIMRuleVersion: Codable, Equatable {
@@ -79,12 +130,36 @@ public struct TIMRuleVersion: Codable, Equatable {
   /// Local calendar day "yyyy-MM-dd" from which this version applies.
   public var effectiveFrom: String
   public var deleted: Bool
+  /// "limit" (default when nil) or "window" (apps locked during a time of day).
+  public var kind: String?
+  /// Window only: minutes from midnight; the end may be earlier than the start (crosses midnight).
+  public var windowStartMinute: Int?
+  public var windowEndMinute: Int?
+  /// Window only: weekdays (0 = Sunday) on which the window starts.
+  public var windowDays: [Int]?
+  /// Further windows of the same template (the first one is the three fields above). nil = none.
+  public var extraWindows: [TIMWindow]?
   public var selectionId: String?
   /// "daily" or "weekly"
   public var mode: String
   public var dailyLimitMinutes: Int?
   /// Index 0 = Sunday ... 6 = Saturday. nil = no limit that day.
   public var weeklyLimitMinutes: [Int?]
+}
+
+/// Digital detox (src/domain/config.ts `Detox`). Times are epoch milliseconds; endsAt == nil means
+/// no detox is running. selectionId is kept between detoxes.
+public struct TIMDetox: Codable, Equatable {
+  public var selectionId: String?
+  public var startedAt: Double?
+  public var endsAt: Double?
+  /// UI memory only (the period used last time); native code does not use it.
+  public var lastPreset: String?
+  public var lastCustomMinutes: Double?
+  /// UI memory only: "timer" or "until", and the last 日時 end (days from that day, minute of the day).
+  public var lastMode: String?
+  public var lastUntilDayOffset: Double?
+  public var lastUntilMinuteOfDay: Double?
 }
 
 public struct TIMBulkUnlock: Codable, Equatable {
@@ -165,6 +240,7 @@ public enum TIMCore {
   }
 
   public static func limitMinutes(_ version: TIMRuleVersion, weekday: Int) -> Int? {
+    if version.kind == "window" { return nil }
     let raw: Int?
     if version.mode == "weekly" {
       raw = weekday >= 0 && weekday < version.weeklyLimitMinutes.count
@@ -180,6 +256,7 @@ public enum TIMCore {
   public static func todaysLimit(_ rule: TIMRule, now: Date, calendar: Calendar = TIMCore.calendar())
     -> (version: TIMRuleVersion, minutes: Int)?
   {
+    guard rule.isOn(at: now) else { return nil }
     let key = dayKey(now, calendar: calendar)
     guard let v = effectiveVersion(rule, dayKey: key),
       let m = limitMinutes(v, weekday: weekdayIndex(now, calendar: calendar))
@@ -211,6 +288,104 @@ public enum TIMCore {
     let ruleId = String(rest[rest.startIndex..<dot.lowerBound])
     guard !ruleId.isEmpty, let gen = Int(rest[dot.upperBound...]) else { return nil }
     return (ruleId, gen)
+  }
+
+  // MARK: Time-of-day windows (templates of kind "window")
+
+  public static let windowActivityPrefix = "tim.win."
+  /// One-shot monitor that ends when a strict template's 24 hour release timer ends: "tim.rel.<epoch ms>.<ruleId>".
+  public static let releaseActivityPrefix = "tim.rel."
+
+  public static func releaseActivityName(ruleId: String, atMs: Int64) -> String {
+    return "\(releaseActivityPrefix)\(atMs).\(ruleId)"
+  }
+
+  /// All windows of a version: the primary one, then `extraWindows`.
+  public static func windows(_ v: TIMRuleVersion) -> [TIMWindow] {
+    var list: [TIMWindow] = []
+    if let a = v.windowStartMinute, let b = v.windowEndMinute { list.append(TIMWindow(start: a, end: b, days: v.windowDays ?? [])) }
+    list.append(contentsOf: v.extraWindows ?? [])
+    return list
+  }
+
+  /// Mirror of src/domain/window.ts isInWindow. A window that ends before it starts crosses midnight
+  /// and belongs to the day it started on.
+  static func inWindow(_ w: TIMWindow, now: Date, calendar: Calendar) -> Bool {
+    let a = w.start, b = w.end
+    guard a != b else { return false }
+    let c = calendar.dateComponents([.hour, .minute], from: now)
+    let minute = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    let today = weekdayIndex(now, calendar: calendar)
+    let yesterday = (today + 6) % 7
+    if a < b { return w.days.contains(today) && minute >= a && minute < b }
+    return (w.days.contains(today) && minute >= a) || (w.days.contains(yesterday) && minute < b)
+  }
+
+  /// The window of a version that is open now, if any.
+  public static func activeWindow(_ v: TIMRuleVersion, now: Date, calendar: Calendar = TIMCore.calendar()) -> TIMWindow? {
+    guard v.kind == "window" else { return nil }
+    return windows(v).first { inWindow($0, now: now, calendar: calendar) }
+  }
+
+  public static func windowActive(_ v: TIMRuleVersion, now: Date, calendar: Calendar = TIMCore.calendar()) -> Bool {
+    return activeWindow(v, now: now, calendar: calendar) != nil
+  }
+
+  /// "tim.win.<ruleId>.<weekday 0-6, or a for every day>": one schedule per weekday (or a single one).
+  public static func windowActivityName(ruleId: String, day: Int?) -> String {
+    return "\(windowActivityPrefix)\(ruleId).\(day.map(String.init) ?? "a")"
+  }
+
+  /// Parses "tim.win.<ruleId>.<day>" and returns the rule id.
+  public static func parseWindowActivity(_ name: String) -> String? {
+    guard name.hasPrefix(windowActivityPrefix) else { return nil }
+    let rest = String(name.dropFirst(windowActivityPrefix.count))
+    guard let dot = rest.range(of: ".", options: .backwards), dot.lowerBound > rest.startIndex else { return nil }
+    return String(rest[rest.startIndex..<dot.lowerBound])
+  }
+
+  /// "7:00 まで"
+  public static func windowShieldSubtitle(endMinute: Int) -> String {
+    return String(format: "%d:%02d まで", endMinute / 60, endMinute % 60)
+  }
+
+  public static func windowMonitorSignature(start: Int, end: Int, days: [Int], selectionId: String, generation: Int, index: Int = 0) -> String {
+    return "window\(index);\(start)-\(end);days=\(days.sorted().map(String.init).joined());sel=\(selectionId);g\(generation)"
+  }
+
+  // MARK: Detox
+
+  /// When the running detox ends, or nil (none running / already over / no apps chosen).
+  public static func detoxEnd(_ config: TIMConfig, now: Date) -> Date? {
+    guard let d = config.detox, d.selectionId != nil, let ends = d.endsAt else { return nil }
+    let end = Date(timeIntervalSince1970: ends / 1000)
+    return end > now ? end : nil
+  }
+
+  public static func detoxEndsAtMs(_ end: Date) -> Int64 {
+    return Int64((end.timeIntervalSince1970 * 1000).rounded())
+  }
+
+  public static func detoxActivityName(endsAtMs: Int64) -> String {
+    return "\(TIMConstants.detoxActivityPrefix)\(endsAtMs)"
+  }
+
+  /// Parses "tim.detox.<endsAtMs>".
+  public static func parseDetoxActivity(_ name: String) -> Int64? {
+    guard name.hasPrefix(TIMConstants.detoxActivityPrefix) else { return nil }
+    return Int64(name.dropFirst(TIMConstants.detoxActivityPrefix.count))
+  }
+
+  /// Signature of the detox monitor: re-register only when the end or the apps change.
+  public static func detoxMonitorSignature(endsAtMs: Int64, startedAtMs: Int64, selectionId: String) -> String {
+    return "detox;start=\(startedAtMs);end=\(endsAtMs);sel=\(selectionId)"
+  }
+
+  /// Shield title for the detox, e.g. "12/9 6:00まで" (today / tomorrow are written as dates too: a
+  /// shield cannot show a live countdown).
+  public static func detoxShieldSubtitle(end: Date, calendar: Calendar = TIMCore.calendar()) -> String {
+    let c = calendar.dateComponents([.month, .day, .hour, .minute], from: end)
+    return String(format: "%d/%d %d:%02d まで", c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0)
   }
 
   public static func usageEventName(hours: Int) -> String {

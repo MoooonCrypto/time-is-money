@@ -17,7 +17,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     version: "1.0.0",
     platforms: ["ios"],
     orientation: "portrait",
-    icon: "./assets/icon.png",
+    icon: "./assets/app-icon.png",
     userInterfaceStyle: "automatic",
     ios: {
       bundleIdentifier,
@@ -55,6 +55,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       eas: { projectId: "e29450ad-2130-4e93-87c6-a03f23c86478" },
       privacyUrl: process.env.TIM_PRIVACY_URL ?? null,
       termsUrl: process.env.TIM_TERMS_URL ?? null,
+      // RevenueCat public SDK key for iOS (appl_...). Public by design; set in .env.local / EAS env.
+      revenueCatIosKey: process.env.TIM_REVENUECAT_IOS_KEY ?? null,
     },
     experiments: {
       typedRoutes: false,

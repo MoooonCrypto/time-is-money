@@ -8,6 +8,8 @@ import type { MonitorState, ShieldRecord, SyncResult } from "../../modules/scree
 import { type AppConfig, parseConfig, serializeConfig } from "../domain/config";
 import type { NotificationStatus, ScreenTimeStatus } from "../domain/permissions";
 import { compactConfig, referencedSelectionIds } from "../domain/rules";
+import { settleReleases } from "../domain/strict";
+import { seedDefaultTemplates } from "../domain/templates";
 import { getNotificationStatus, requestNotificationPermission } from "../native/notifications";
 import { screenTime } from "../native/screenTime";
 
@@ -36,12 +38,18 @@ const Ctx = createContext<AppStore | null>(null);
 /** Reports older than this are re-read when the app returns to the foreground. */
 const STALE_MS = 10 * 60 * 1000;
 
+/** Drops what no longer applies: old days, ended detox, finished 厳格 release timers; adds the default template once. */
+function tidy(c: AppConfig): AppConfig {
+  const now = new Date();
+  return seedDefaultTemplates(settleReleases(compactConfig(c, now), now.getTime()), now);
+}
+
 const allowDebug = typeof __DEV__ !== "undefined" && __DEV__;
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   // The App Group read is synchronous, so the saved config is available on first render.
   const [config, setConfig] = useState<AppConfig>(() =>
-    compactConfig(parseConfig(screenTime.loadConfig()), new Date()),
+    tidy(parseConfig(screenTime.loadConfig())),
   );
   const configRef = useRef(config);
   const loaded = true;
@@ -90,7 +98,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     setScreenTimeStatus(st);
     setNotificationStatus(notification);
     // New day? Drop history that no longer applies (pending changes become current).
-    const compacted = compactConfig(configRef.current, new Date());
+    const compacted = tidy(configRef.current);
     if (JSON.stringify(compacted) !== JSON.stringify(configRef.current)) persist(compacted);
     await sync();
   }, [persist, sync]);
@@ -119,7 +127,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const updateConfig = useCallback(
     async (fn: (c: AppConfig) => AppConfig) => {
       const prev = configRef.current;
-      const next = compactConfig(fn(prev), new Date());
+      const next = tidy(fn(prev));
       persist(next);
       await sync();
       // The yen amounts depend on the rate; the limits section on the rules.
@@ -129,6 +137,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     },
     [persist, sync, bumpReports],
   );
+
+  // A 厳格 release timer that ends while the app is open takes effect right away.
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (configRef.current.rules.some((r) => r.strict && r.releaseAt !== null && r.releaseAt <= Date.now())) void updateConfig((c) => c);
+    }, 15_000);
+    return () => clearInterval(t);
+  }, [updateConfig]);
 
   const requestScreenTime = useCallback(async () => {
     setRequested(true);

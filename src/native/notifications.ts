@@ -57,8 +57,8 @@ export async function requestNotificationPermission(): Promise<NotificationStatu
 export function routeForNotificationResponse(response: Notifications.NotificationResponse | null): string | null {
   if (!response) return null;
   const req = response.notification.request;
-  if (req.identifier.startsWith(USAGE_NOTIFICATION_PREFIX)) return "/stats?range=today";
+  if (req.identifier.startsWith(USAGE_NOTIFICATION_PREFIX)) return "/";
   const data = req.content.data as Record<string, unknown> | undefined;
-  if (data && data.type === "usageThreshold") return "/stats?range=today";
+  if (data && data.type === "usageThreshold") return "/";
   return null;
 }

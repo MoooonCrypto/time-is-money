@@ -1,0 +1,10 @@
+schemaVersion: 1
+enabledWorkflows: ["simulator", "ui-automation"]
+sentryDisabled: true
+sessionDefaults:
+  workspacePath: "./ios/TimeIsMoney.xcworkspace"
+  scheme: "TimeIsMoney"
+  configuration: "Debug"
+  # Existing simulator (iPhone 17, iOS 26.3). Do not create a new device; take turns with other sessions.
+  simulatorId: "F77C9B79-1CEB-4CFB-B9A7-40790882E3EF"
+  extraArgs: ["-jobs", "2"]

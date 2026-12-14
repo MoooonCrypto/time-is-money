@@ -26,7 +26,7 @@ export interface ScreenTimeApi {
   loadConfig(): string | null;
   saveConfig(json: string): void;
   syncMonitoring(): Promise<SyncResult>;
-  pickApps(initialSelectionId: string | null, baseSelectionId: string | null): Promise<PickedSelection | null>;
+  pickApps(initialSelectionId: string | null, baseSelectionId: string | null, title?: string): Promise<PickedSelection | null>;
   getSelectionSummary(id: string): SelectionSummary | null;
   garbageCollectSelections(keepIds: string[]): number;
   getShieldRecords(): ShieldRecord[];
@@ -42,7 +42,7 @@ function nativeApi(m: ScreenTimeNativeModule): ScreenTimeApi {
     loadConfig: () => m.loadConfig(),
     saveConfig: (json) => m.saveConfig(json),
     syncMonitoring: () => m.syncMonitoring(),
-    pickApps: (initial, base) => m.presentActivityPicker(initial, base),
+    pickApps: (initial, base, title) => m.presentActivityPicker(initial, base, title ?? null),
     getSelectionSummary: (id) => m.getSelectionSummary(id),
     garbageCollectSelections: (keep) => m.garbageCollectSelections(keep),
     getShieldRecords: () => m.getShieldRecords(),

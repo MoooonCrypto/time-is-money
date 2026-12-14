@@ -15,6 +15,8 @@ extension DeviceActivityReport.Context {
   static let timWeek = Self(TIMConstants.reportContextWeek)
   static let timTotal = Self(TIMConstants.reportContextTotal)
   static let timLimits = Self(TIMConstants.reportContextLimits)
+  static let timStatsDay = Self(TIMConstants.reportContextStatsDay)
+  static let timStatsWeek = Self(TIMConstants.reportContextStatsWeek)
 }
 
 @available(iOS 16.0, *)
@@ -39,6 +41,14 @@ public enum TIMReportFilters {
         users: .all, devices: devices,
         applications: t?.applicationTokens ?? [], categories: t?.categoryTokens ?? [],
         webDomains: t?.webDomainTokens ?? []))
+    case "stats-day":
+      return (.timStatsDay, DeviceActivityFilter(
+        segment: .hourly(during: TIMCore.dayInterval(containing: now, calendar: cal)),
+        users: .all, devices: devices))
+    case "stats-week":
+      return (.timStatsWeek, DeviceActivityFilter(
+        segment: .daily(during: TIMCore.weekInterval(containing: now, calendar: cal)),
+        users: .all, devices: devices))
     case "week":
       return (.timWeek, DeviceActivityFilter(
         segment: .daily(during: TIMCore.weekInterval(containing: now, calendar: cal)),

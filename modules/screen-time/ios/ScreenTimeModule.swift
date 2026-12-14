@@ -60,7 +60,7 @@ public final class ScreenTimeModule: Module {
 
     // MARK: Selections
 
-    AsyncFunction("presentActivityPicker") { (initialSelectionId: String?, baseSelectionId: String?, promise: Promise) in
+    AsyncFunction("presentActivityPicker") { (initialSelectionId: String?, baseSelectionId: String?, title: String?, promise: Promise) in
       guard let presenter = self.appContext?.utilities?.currentViewController() else {
         promise.reject("E_NO_VC", "No view controller to present the picker from")
         return
@@ -68,7 +68,7 @@ public final class ScreenTimeModule: Module {
       let initial = initialSelectionId.flatMap { TIMSelections.load($0) } ?? FamilyActivitySelection()
       let model = PickerModel(selection: initial)
       var finished = false
-      let host = UIHostingController(rootView: ActivityPickerScreen(model: model))
+      let host = UIHostingController(rootView: ActivityPickerScreen(model: model, title: title ?? "制限するアプリ"))
       host.modalPresentationStyle = .pageSheet
       model.onFinish = { [weak host] confirmed in
         guard !finished else { return }
@@ -94,6 +94,7 @@ public final class ScreenTimeModule: Module {
     }.runOnQueue(.main)
 
     Function("getSelectionSummary") { (id: String) -> [String: Any]? in
+      if TIMSelections.isAll(id) { return ["applicationCount": 0, "categoryCount": 0, "webDomainCount": 0, "all": true] }
       guard let sel = TIMSelections.load(id) else { return nil }
       return Self.summary(sel)
     }
@@ -188,11 +189,12 @@ final class PickerModel: NSObject, ObservableObject, UIAdaptivePresentationContr
 
 struct ActivityPickerScreen: View {
   @ObservedObject var model: PickerModel
+  let title: String
 
   var body: some View {
     NavigationView {
       FamilyActivityPicker(selection: $model.selection)
-        .navigationTitle("制限するアプリ")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {

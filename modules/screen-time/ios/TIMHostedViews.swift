@@ -2,6 +2,8 @@
 // Native views embedded in React Native:
 //  - TIMUsageReport: hosts DeviceActivityReport (rendered by the report extension)
 //  - TIMSelectionLabel: shows app icons/names of a stored selection via Label(token)
+//  - TIMWheelPicker: hours + minutes wheels (lockdown length, template start / end times)
+//  - TIMDateTimePicker: date + time wheels (lockdown until a date and time)
 
 import DeviceActivity
 import ExpoModulesCore
@@ -69,7 +71,7 @@ struct UsageReportHost: View {
         // Loading screen. The report is rendered in another process and takes seconds; it is
         // covered until the extension signals that its view appeared (TIMReportSignal), with a
         // time limit so it can never stay forever.
-        ReportLoading(isLimits: model.range == "limits")
+        ReportLoading(isLimits: model.range == "limits", isStats: model.range.hasPrefix("stats"))
           .opacity(model.loaded ? 0 : 1)
           .allowsHitTesting(!model.loaded)
           .animation(.easeOut(duration: 0.25), value: model.loaded)
@@ -82,6 +84,7 @@ struct UsageReportHost: View {
 /// Visible "loading" state: a spinner with a message over the shape of the finished screen.
 struct ReportLoading: View {
   let isLimits: Bool
+  var isStats: Bool = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
@@ -91,7 +94,15 @@ struct ReportLoading: View {
           .font(.subheadline.weight(.medium))
           .foregroundStyle(.secondary)
       }
-      if isLimits {
+      if isStats {
+        VStack(alignment: .leading, spacing: 18) {
+          Text("2時間30分").font(.system(size: 44, weight: .bold, design: .rounded))
+          RoundedRectangle(cornerRadius: 16).frame(height: 70)
+          RoundedRectangle(cornerRadius: 8).frame(height: 160)
+          ForEach(0..<3, id: \.self) { _ in HStack { Text("アプリの名前"); Spacer(); Text("1時間20分") } }
+        }
+        .redacted(reason: .placeholder)
+      } else if isLimits {
         VStack(alignment: .leading, spacing: 18) {
           ForEach(0..<2, id: \.self) { _ in
             VStack(alignment: .leading, spacing: 8) {
@@ -264,6 +275,168 @@ public final class TIMSelectionLabelModule: Module {
       }
       Prop("showTitles") { (view: TIMSelectionLabelView, v: Bool) in
         view.model.showTitles = v
+      }
+    }
+  }
+}
+
+// MARK: - Wheel picker (hours + minutes, like the Timer app)
+
+final class WheelPickerModel: ObservableObject {
+  @Published var hours = 0
+  @Published var minutes = 0
+  @Published var maxHours = 23
+  @Published var hourUnit = "時間"
+  @Published var minuteUnit = "分"
+  /// The total JS asked for. Props can arrive in any order, so it is re-applied when the limit changes.
+  var requested = 0
+
+  func apply() {
+    let clamped = max(0, min(requested, maxHours * 60 + 59))
+    hours = clamped / 60
+    minutes = clamped % 60
+  }
+}
+
+struct WheelPickerContent: View {
+  @ObservedObject var model: WheelPickerModel
+  let onChange: (Int) -> Void
+
+  var body: some View {
+    // Fixed-width wheels centered as a group: with flexible widths the trailing unit was cut off.
+    HStack(spacing: 4) {
+      Spacer(minLength: 0)
+      Picker(
+        "",
+        selection: Binding(
+          get: { model.hours },
+          set: { (value: Int) in
+            model.hours = value
+            onChange(value * 60 + model.minutes)
+          })
+      ) {
+        ForEach(0...max(0, model.maxHours), id: \.self) { Text("\($0)").tag($0) }
+      }
+      .pickerStyle(.wheel)
+      .labelsHidden()
+      .frame(width: 84)
+      .clipped()
+      Text(model.hourUnit).font(.body).fixedSize().padding(.trailing, 12)
+      Picker(
+        "",
+        selection: Binding(
+          get: { model.minutes },
+          set: { (value: Int) in
+            model.minutes = value
+            onChange(model.hours * 60 + value)
+          })
+      ) {
+        ForEach(0..<60, id: \.self) { Text("\($0)").tag($0) }
+      }
+      .pickerStyle(.wheel)
+      .labelsHidden()
+      .frame(width: 84)
+      .clipped()
+      Text(model.minuteUnit).font(.body).fixedSize()
+      Spacer(minLength: 0)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+final class TIMWheelPickerView: TIMSwiftUIHostView {
+  let model = WheelPickerModel()
+  let onWheelChange = EventDispatcher()
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    setRoot(
+      AnyView(
+        WheelPickerContent(model: model) { [weak self] total in
+          self?.onWheelChange(["value": total])
+        }))
+  }
+}
+
+public final class TIMWheelPickerModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("TIMWheelPicker")
+    View(TIMWheelPickerView.self) {
+      Events("onWheelChange")
+      // Total minutes. Props may arrive in any order: the model keeps the requested value and re-clamps when the limit changes.
+      Prop("maxHours") { (view: TIMWheelPickerView, hours: Int) in
+        view.model.maxHours = max(0, hours)
+        view.model.apply()
+      }
+      Prop("hourUnit") { (view: TIMWheelPickerView, unit: String) in
+        view.model.hourUnit = unit
+      }
+      Prop("minuteUnit") { (view: TIMWheelPickerView, unit: String) in
+        view.model.minuteUnit = unit
+      }
+      Prop("value") { (view: TIMWheelPickerView, total: Int) in
+        view.model.requested = total
+        view.model.apply()
+      }
+    }
+  }
+}
+
+// MARK: - Date and time wheels
+
+/// UIKit date + time wheels (like the Timer / Alarm apps). The event is named `onDatePicked`, never
+/// `onChange` (that collides with React Native's `topChange`).
+final class TIMDateTimePickerView: ExpoView {
+  let onDatePicked = EventDispatcher()
+  private let picker = UIDatePicker()
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    clipsToBounds = true
+    picker.datePickerMode = .dateAndTime
+    picker.preferredDatePickerStyle = .wheels
+    picker.minuteInterval = 1
+    picker.locale = Locale(identifier: "ja_JP")
+    picker.addTarget(self, action: #selector(changed), for: .valueChanged)
+    addSubview(picker)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    picker.frame = bounds
+  }
+
+  @objc private func changed() {
+    onDatePicked(["value": picker.date.timeIntervalSince1970 * 1000])
+  }
+
+  func setMinimum(_ ms: Double?) {
+    picker.minimumDate = ms.map { Date(timeIntervalSince1970: $0 / 1000) }
+  }
+
+  func setMaximum(_ ms: Double?) {
+    picker.maximumDate = ms.map { Date(timeIntervalSince1970: $0 / 1000) }
+  }
+
+  func setValue(_ ms: Double) {
+    picker.setDate(Date(timeIntervalSince1970: ms / 1000), animated: false)
+  }
+}
+
+public final class TIMDateTimePickerModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("TIMDateTimePicker")
+    View(TIMDateTimePickerView.self) {
+      Events("onDatePicked")
+      // Epoch milliseconds. The range is set before the value (props apply in the order JS lists them).
+      Prop("minimumDate") { (view: TIMDateTimePickerView, ms: Double) in
+        view.setMinimum(ms)
+      }
+      Prop("maximumDate") { (view: TIMDateTimePickerView, ms: Double) in
+        view.setMaximum(ms)
+      }
+      Prop("value") { (view: TIMDateTimePickerView, ms: Double) in
+        view.setValue(ms)
       }
     }
   }

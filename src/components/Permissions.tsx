@@ -1,4 +1,4 @@
-// Permission primes: each explained in one line right before its system dialog.
+// Permission blocks: symbol, name, state and the button (no prose).
 import React from "react";
 import { Linking, View } from "react-native";
 
@@ -6,7 +6,7 @@ import { notificationAction, screenTimeAction } from "../domain/permissions";
 import { useAppStore } from "../state/AppStore";
 import { Glyph } from "../ui/art";
 import { Button, StateLabel, T } from "../ui/components";
-import { color, space } from "../ui/theme";
+import { space } from "../ui/theme";
 
 export function PermissionBlock({ kind }: { kind: "screenTime" | "notifications" }) {
   const store = useAppStore();
@@ -32,11 +32,6 @@ export function PermissionBlock({ kind }: { kind: "screenTime" | "notifications"
           <StateLabel tone="quiet" label="オフ" />
         ) : null}
       </View>
-      <T variant="subheadline" color={color.secondaryLabel}>
-        {isST
-          ? "スマホの利用時間を集計し、制限したアプリを上限でロックします。データは端末の外に出ません。"
-          : "今日のスマホの利用が2時間、4時間と区切りを超えたときと、夜9時に、金額でお知らせします。オフでも他の機能は使えます。"}
-      </T>
       {action.kind === "request" ? (
         <Button
           testID={isST ? "permission-screentime" : "permission-notifications"}
@@ -46,9 +41,6 @@ export function PermissionBlock({ kind }: { kind: "screenTime" | "notifications"
         />
       ) : action.kind === "openSettings" ? (
         <>
-          <T variant="footnote" color={color.secondaryLabel}>
-            {action.instructions}
-          </T>
           <Button kind="secondary" title="設定アプリを開く" onPress={() => void Linking.openSettings()} />
         </>
       ) : null}

@@ -14,6 +14,8 @@ struct TimeIsMoneyReport: DeviceActivityReportExtension {
     UsageReportScene(context: .timWeek) { UsageReportView(summary: $0) }
     UsageReportScene(context: .timTotal) { UsageReportView(summary: $0) }
     LimitsReportScene(context: .timLimits) { LimitsReportView(summary: $0) }
+    StatsReportScene(context: .timStatsDay, period: .day) { StatsReportView(summary: $0) }
+    StatsReportScene(context: .timStatsWeek, period: .week) { StatsReportView(summary: $0) }
   }
 }
 
@@ -105,5 +107,32 @@ struct UsageReportScene: DeviceActivityReportScene {
       }
     }
     return builder.build(rateYen: TIMStore.shared.loadConfig().hourlyRateYen)
+  }
+}
+
+/// The 統計 tab: totals per hour (today) or per day (this week), the goals, and the top 10 apps.
+/// Usage stays in this extension; only the rendered view reaches the app.
+struct StatsReportScene: DeviceActivityReportScene {
+  let context: DeviceActivityReport.Context
+  let period: StatsSummary.Period
+  let content: (StatsSummary) -> StatsReportView
+
+  func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> StatsSummary {
+    var builder = StatsBuilder(period: period, now: Date())
+    for await deviceData in data {
+      for await segment in deviceData.activitySegments {
+        builder.addSegment(start: segment.dateInterval.start, duration: segment.totalActivityDuration)
+        for await category in segment.categories {
+          for await app in category.applications {
+            builder.addApp(token: app.application.token,
+                           key: app.application.bundleIdentifier ?? app.application.localizedDisplayName ?? "?",
+                           name: app.application.localizedDisplayName,
+                           duration: app.totalActivityDuration)
+          }
+        }
+      }
+    }
+    let config = TIMStore.shared.loadConfig()
+    return builder.build(goals: config.goals, rateYen: config.hourlyRateYen)
   }
 }

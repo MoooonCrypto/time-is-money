@@ -13,6 +13,11 @@ public enum TIMSelectionRelation: String {
 }
 
 public enum TIMSelections {
+  /// A selection id that stands for every app and website (tokens cannot be built in code, so this
+  /// is a marker handled by the shield code, not a stored FamilyActivitySelection).
+  public static let allAppsId = "tim.all"
+  public static func isAll(_ id: String?) -> Bool { id == allAppsId }
+
   static func key(_ id: String) -> String { TIMConstants.selectionKeyPrefix + id }
 
   public static func load(_ id: String, store: TIMStore = .shared) -> FamilyActivitySelection? {
